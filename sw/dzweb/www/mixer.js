@@ -177,7 +177,7 @@ export function init(root) {
       "Cues record it (/mix/routes, /mix/gain, /mix/pair/<p>/gain): Rec stores what you see here, and a cue go sets it again " +
       "(🔊 marks those cues in the Cues tab). Movie audio follows the movie's audio setting.")));
 
-  net.on("/mix/info", (m) => { if (m.path === "/mix/info") { onInfo(m.args); el.chip.textContent = "running"; el.chip.className = "chip ok"; } });
+  net.on("/mix/info", (m) => { if (m.path === "/mix/info") { onInfo(m.args); el.chip.textContent = "running"; el.chip.className = "chip ok"; el.chip.title = ""; } });
   let lastRoutes = "";
   net.on("/mix/routes", (m) => {
     if (m.path !== "/mix/routes" || !info) return;
@@ -217,6 +217,9 @@ export function init(root) {
   net.on("/error", (m) => {
     if (typeof m.args[1] === "string" && m.args[1].startsWith("/mix/") && /not running/.test(m.args[0])) {
       info = null; el.chip.textContent = "off"; el.chip.className = "chip off"; render();
+    } else if (typeof m.args[1] === "string" && m.args[1].startsWith("/mix/") && /does not answer|no reply/.test(m.args[0])) {
+      el.chip.textContent = "no answer"; el.chip.className = "chip warn";	// hung: the table stays
+      el.chip.title = "dzaudio runs but does not answer (stopped / overloaded): Stop + Start on the synth card";
     }
   });
 }

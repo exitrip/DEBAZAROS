@@ -7,7 +7,8 @@
  *   /mix/...        any /mix message is passed on to dzaudio; the reply
  *                   of a query (levels, info, status, streams, ping,
  *                   routes / gains without a value) comes back from here
- *                   (2026-12-02; waits <= 30 ms), setters never wait
+ *                   (2026-12-02; waits <= 30 ms, then 2 s of at-once errors
+ *                   if dzaudio did not answer), setters never wait
  *   state targets   while dzaudio runs (its stream FIFOs have a reader):
  *                   /mix/routes s:"in>pair:gain ..." (the matrix without
  *                   the movie streams, which debazd routes itself),
@@ -85,7 +86,13 @@ static void synth_run(const char *args)
 static int synth_dispatch(const dz_msg *m)
 {
 	if (!strcmp(m->path, "/synth/start")) {
+		char one[12];
 		const char *outs = m->n >= 1 && m->a[0].type == 's' ? m->a[0].s : "0,1";
+
+		if (m->n >= 1 && m->a[0].type != 's') {	/* dzctl sends "1" as an int */
+			snprintf(one, sizeof(one), "%d", m->a[0].type == 'f' ? (int)m->a[0].f : m->a[0].i);
+			outs = one;			/* a negative one fails the check */
+		}
 
 		if (!*outs || strspn(outs, "0123456789,") != strlen(outs) || strlen(outs) > 16) {
 			dzd_reply("/error", "ss", "/synth/start", "outs: a comma list of DEBAZ outputs (0,1)");
@@ -123,6 +130,11 @@ static int is_query(const dz_msg *m)
 			     (!strncmp(p, "pair/", 5) && strstr(p, "/gain")));
 }
 
+/* a query that got no reply in 30 ms: the next ones are answered at once
+ * until then (a stopped dzaudio + 3 web pages blocked the main loop for
+ * 540 ms of every second: LFOs, cues and fades stood still) */
+static double mute_until;
+
 int mix_dispatch(const dz_msg *m)
 {
 	static int fd = -1;
@@ -143,22 +155,34 @@ int mix_dispatch(const dz_msg *m)
 		dzd_reply("/error", "ss", "dzaudio is not running (/synth/start)", m->path);
 		return 1;
 	}
+	if (q && mono_now() < mute_until) {	/* hung: no 30 ms waits (edge test) */
+		dzd_reply("/error", "ss", "dzaudio does not answer", m->path);
+		return 1;
+	}
 	while (recv(fd, b, sizeof(b), 0) > 0)	/* stale replies of setters */
 		;
 	len = dz_osc_build_args(b, sizeof(b), m->path, m->a, m->n);
 	if (!len)
 		return 1;
 	to_dzaudio(fd, b, len);
-	if (q) {
+	if (q) {	/* the reply to THIS query: a late /error of a setter is skipped */
+		double end = mono_now() + 0.030;
 		struct pollfd pf = { .fd = fd, .events = POLLIN };
 		dz_msg r;
 		ssize_t n;
+		int left;
 
-		if (poll(&pf, 1, 30) == 1 && (n = recv(fd, b, sizeof(b), 0)) > 0 &&
-		    dz_osc_parse(b, (size_t)n, &r) == 0)
-			dzd_reply_args(r.path, r.a, r.n);
-		else
-			dzd_reply("/error", "ss", "no reply from dzaudio", m->path);
+		while ((left = (int)((end - mono_now()) * 1000.0 + 0.5)) > 0 &&
+		       poll(&pf, 1, left) == 1)
+			if ((n = recv(fd, b, sizeof(b), 0)) > 0 && dz_osc_parse(b, (size_t)n, &r) == 0 &&
+			    (!strcmp(r.path, m->path) || !strcmp(m->path, "/mix/ping") ||
+			     (!strcmp(r.path, "/error") && r.n >= 1 && r.a[0].type == 's' &&
+			      !strcmp(r.a[0].s, m->path)))) {
+				dzd_reply_args(r.path, r.a, r.n);
+				return 1;
+			}
+		dzd_reply("/error", "ss", "no reply from dzaudio", m->path);
+		mute_until = mono_now() + 2.0;	/* then one try every 2 s */
 	}
 	return 1;
 }

@@ -605,6 +605,15 @@ else
 	echo "skip anim-* (no ffmpeg to make test frames)"
 fi
 
+# /cue/drop (2026-12-03, the Cues tab "Own" viewer): one address, a prefix, errors
+q /cue/put dr 1 keyframe d >/dev/null
+q /cue/add dr 1 /mixer/3/k 1 >/dev/null; q /cue/add dr 1 /lfo/2/rate 2 >/dev/null; q /cue/add dr 1 /lfo/3/rate 2 >/dev/null
+check cue-drop-one  "/cue/drop \"dr\" 1 1 2"                  q /cue/drop dr 1 /mixer/3/k
+check cue-drop-none "/cue/drop \"dr\" 1 0 2"                  q /cue/drop dr 1 /nothing
+check cue-drop-pfx  "/cue/drop \"dr\" 1 2 0"                  q /cue/drop dr 1 "/lfo/*"
+check cue-drop-nocue "no such scene / cue"                     q /cue/drop dr 9 /x
+check cue-drop-get  "/cue/end 0"                               q /cue/get dr 1
+
 kill $PID
 wait $PID 2>/dev/null
 if [ $FAIL -ne 0 ]; then

@@ -6,7 +6,7 @@
 # on (a crashed debazd is restarted by systemd; the case is marked CRASH).
 #
 #   edge.py GROUP... [--board ebaz@10.42.0.236] [--out DIR]
-#   groups: osc args lfo slots modes audio web resume   (all = every group)
+#   groups: osc args lfo slots modes audio web resume mixer   (all = every group)
 #
 # Destructive addresses (show / cue / look editing, saves, deletes, records)
 # are never fuzzed. The board state afterwards is junk: reboot it.
@@ -390,8 +390,125 @@ def g_resume():
         board_check(name + " (pid change expected)")
     send(osc("/movie/*/stop")); send(osc("/lfo/*/on", 0))
 
+def g_mixer():
+    """the mixer card's path (2026-12-03): relay through debazd, /synth on demand, /cue/drop errors.
+    Restarts dzaudio (the synth) several times; ends with it running on the outputs it had."""
+    log("== mixer: /mix relay, /synth, /cue/drop")
+    outs = (sh("ps -eo args | grep '^/[^ ]*dzaudio ' | sed -n 's/.* -o \\([0-9,]*\\).*/\\1/p' | head -1").strip() or "0,1")
+    log(f"  dzaudio outputs now: {outs}")
+    def q1(path, *a, t=1.0):	# the first reply message to a query, via debazd
+        p = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); p.settimeout(t)
+        p.sendto(osc(path, *a), (IP, 9000))
+        try: r = p.recv(65536)
+        except socket.timeout: return None
+        finally: p.close()
+        r = r[16 + 4:] if r.startswith(b"#bundle\0") else r
+        return r[:r.index(b"\0")].decode(errors="replace")
+    def synth_wait(want, secs=12):
+        for _ in range(secs * 4):
+            st = query("/synth", t=0.3).decode(errors="replace")
+            if want in st: return True
+            time.sleep(0.25)
+        return False
+    send(osc("/synth/start", outs)); synth_wait("running")
+    # 1. queries with junk: every one must get exactly a reply (its own path or /error), fast
+    junk = [("/mix/levels", (1, 2, 3)), ("/mix/info", ("x",)), ("/mix/pair/99/gain", ()), ("/mix/pair/-1/gain", ()),
+            ("/mix/pair/abc/gain", ()), ("/mix/pair//gain", ()), ("/mix/", ()), ("/mix/status", (float("nan"),)),
+            ("/mix/" + "x" * 900, ()), ("/mix/streams", ("s",) * 30), ("/mix/ping", ())]
+    def junkq():
+        for path, a in junk:
+            isq = path in ("/mix/levels", "/mix/info", "/mix/status", "/mix/streams", "/mix/ping") or path.endswith("/gain")
+            t0 = time.time(); r = q1(path, *a, t=1.0 if isq else 0.2); ms = (time.time() - t0) * 1000
+            if isq:	# other /mix addresses are setters: no reply by design
+                if r is None: anomaly("mixer junk", f"{path[:40]} {a[:3]}: no reply")
+                elif r not in (path, "/error", "/mix/pong"): anomaly("mixer junk", f"{path[:40]}: reply {r}")
+                elif ms > 200: anomaly("mixer junk", f"{path[:40]}: {ms:.0f} ms")
+    case("mix junk queries", junkq)
+    # 2. setter + query in one packet: the query gets its own reply (before 2026-12-03: 1 in 50 got the setter's)
+    def race():
+        bad = 0
+        for _ in range(200):
+            for setter in (osc("/mix/gain", 1.0), osc("/mix/pair/0/gain", 1.0), osc("/mix/routes")):
+                p = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); p.settimeout(0.5)
+                p.sendto(bundle(setter, osc("/mix/levels")), (IP, 9000))
+                try: r = p.recv(65536)
+                except socket.timeout: r = b""
+                p.close()
+                if b"/mix/levels" not in r: bad += 1
+        if bad: anomaly("mixer race", f"{bad} / 600 queries got another reply")
+    case("setter + query races", race)
+    # 3. routes strings (cue recall sends them back): garbage must not crash or wedge
+    def routes():
+        for t in ["", "none", "ch1>0:nan ch2>0:inf", "ch0>0:1 ch17>0:1 ch99>9:1", "m-1>0:1 m999>0:1 m3>-5:1",
+                  ">>>:: ch1> >0:1 ch1>0:", "ch1>0:1e30", "rev>0:1 cho>99:1 s3>0:1", "ch1>0:1 " * 600, "\x01\x02\xff"]:
+            send(osc("/mix/routes", t))
+        time.sleep(0.3)
+        r = query("/mix/routes", t=0.5)
+        if b"/mix/routes" not in r: anomaly("mixer routes", "no /mix/routes reply after garbage")
+        lv = query("/mix/levels", t=0.5).decode(errors="replace")
+        if "inf" in lv or "nan" in lv: anomaly("mixer routes", "levels show inf/nan: " + lv[:80])
+        send(osc("/mix/preset", "both"))
+    case("routes garbage", routes, 1)
+    # 4. a burst as 20 web pages poll at once
+    case("query burst 20 pages", lambda: [send(osc(p)) for _ in range(20) for p in
+         ("/mix/levels", "/mix/status", "/mix/info", "/mix/routes", "/mix/gain", "/mix/pair/0/gain")], 1)
+    # 5. dzaudio hung (SIGSTOP 4 s) while 3 pages poll: debazd must keep answering
+    def hung():
+        pid = sh("pgrep -x dzaudio").split()
+        if not pid: return anomaly("mixer hung", "no dzaudio")
+        sh(f"sudo kill -STOP {pid[0]}"); worst = 0; t0 = time.time()
+        try:
+            while time.time() - t0 < 4:
+                for _ in range(3):
+                    for p in ("/mix/levels", "/mix/status", "/mix/info", "/mix/routes", "/mix/gain", "/mix/pair/0/gain"):
+                        send(osc(p))
+                for _ in range(10):
+                    r = ping(); worst = max(worst, r if r is not None else 2000); time.sleep(0.1)
+        finally: sh(f"sudo kill -CONT {pid[0]}")
+        log(f"  ping worst while dzaudio stopped: {worst:.0f} ms")
+        if worst > 150: anomaly("mixer hung", f"debazd ping {worst:.0f} ms while dzaudio is stopped")
+    case("dzaudio stopped while pages poll", hung, 2.5)
+    # 6. /synth: bad outs, double start, stop+start races, toggles
+    for o in [";reboot", "0 1", "", "x" * 200, ",,,", "99", "0,1,0,1,0,1,0,1,0"]:
+        r = query("/synth/start", o, t=0.5).decode(errors="replace")
+        if o in (";reboot", "0 1", "", "x" * 200) and "/error" not in r: anomaly("synth outs", f"{o[:20]!r} accepted")
+    time.sleep(3); log("  after odd outs: " + sh("ps -eo args | grep -c '[d]zaudio '").strip() + " dzaudio; " + query("/synth", t=0.3).decode(errors="replace").replace("\0", "")[-20:])
+    def toggles():
+        for _ in range(8):
+            send(osc("/synth/stop")); time.sleep(0.05); send(osc("/synth/start", outs)); time.sleep(0.05)
+        send(osc("/synth/stop"))
+    case("synth start/stop x8, ends stopped", toggles, 1)
+    time.sleep(8)
+    n = sh("ps -eo args | grep -c '[d]zaudio '").strip()
+    scopes = sh("systemctl list-units --type=scope --no-legend | grep -ci 'run-'").strip()
+    log(f"  after toggles (should be stopped): {n} dzaudio, run-* scopes {scopes}, /synth " + query("/synth", t=0.3).decode(errors="replace").replace("\0", "")[-12:])
+    if n != "0": anomaly("synth toggles", f"{n} dzaudio running after the last stop")
+    def startstop():
+        send(osc("/synth/start", outs)); time.sleep(0.3); send(osc("/synth/stop"))
+    case("synth start then stop 0.3 s later", startstop, 1)
+    time.sleep(8)
+    n = sh("ps -eo args | grep -c '[d]zaudio '").strip()
+    if n != "0": anomaly("synth start+stop", f"{n} dzaudio running after start + stop")
+    case("queries while stopped", lambda: [q1(p) for p in ("/mix/levels", "/mix/info", "/mix/routes")])
+    def double():
+        for _ in range(5): send(osc("/synth/start", outs))
+    case("synth start x5", double, 1)
+    synth_wait("running")
+    time.sleep(3)
+    n = sh("ps -eo args | grep -c '[d]zaudio '").strip()
+    if n != "1": anomaly("synth start x5", f"{n} dzaudio")
+    # 7. /cue/drop error paths only (no show edits)
+    for a in [(), ("main",), ("main", 1), ("nosuchscene", 1, "/mix/*"), ("main", 9999.5, "/x"), (1, 2, 3),
+              ("main", float("nan"), "/x"), ("main", 1, ""), ("main", 1, "*" * 300)]:
+        if len(a) == 3 and a[0] == "main" and a[1] == 1: continue	# would edit cue 1
+        r = query("/cue/drop", *a, t=0.5).decode(errors="replace")
+        if "/error" not in r and "/cue/drop" not in r: anomaly("cue drop", f"{a!r}: no reply")
+    case("cue drop errors", lambda: None)
+    log("  synth: " + query("/synth", t=0.3).decode(errors="replace").replace("\0", "")[-12:] + "; " + sh("ps -eo args | grep '[d]zaudio '").strip()[:80])
+    board_check("mixer")
+
 GROUPS = {"osc": g_osc, "args": g_args, "lfo": g_lfo, "slots": g_slots, "modes": g_modes,
-          "audio": g_audio, "web": g_web, "resume": g_resume}
+          "audio": g_audio, "web": g_web, "resume": g_resume, "mixer": g_mixer}
 want = [a for a in args if a in GROUPS or a == "all"]
 if "all" in want: want = list(GROUPS)
 if not want: print(__doc__ if __doc__ else "edge.py GROUP...", list(GROUPS)); sys.exit(2)

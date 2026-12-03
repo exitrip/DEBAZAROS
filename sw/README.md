@@ -1526,7 +1526,7 @@ lfo 2: sine, 0.5 Hz, fast -> /hdmi/0/gain/r
 
 `tools/bench/stress/` (laptop side, a bench board on the LAN):
 
-- `edge.py GROUP...` (groups `osc args lfo slots modes audio web resume`,
+- `edge.py GROUP...` (groups `osc args lfo slots modes audio web resume mixer`,
   `all`): short targeted cases; after every case an OSC ping (debazd must
   answer in 2 s), after every group a board check (debazd pid / restarts,
   new dmesg lines, taint, leftover ffmpeg / fbfeed / dzmosh / dzlua,
@@ -1534,6 +1534,12 @@ lfo 2: sine, 0.5 Hz, fast -> /hdmi/0/gain/r
   (show / cue / look editing, saves, deletes, records) are never fuzzed;
   the board state is junk afterwards: reboot it. `modes` skips itself
   while the capture has an input. A full run takes ~7 min.
+  Group `mixer` (2026-12-03, ~1 min, restarts the synth and leaves it
+  on the outputs it had): /mix queries with junk args through debazd,
+  setter + query in one packet (each query must get its OWN reply),
+  garbage /mix/routes strings, a 20-page poll burst, dzaudio stopped
+  (SIGSTOP) while 3 pages poll (debazd ping < 150 ms), /synth odd outs,
+  start/stop toggles and races, /cue/drop error paths.
 - `stress.sh setup | <phase> [min] | restore | report`: sustained loads
   (show, lfo, combo, cues, audio, flood, restart, modes, reboot, power)
   with 30 s samples (`sample.sh` on the board: CPU from /proc, memory,
