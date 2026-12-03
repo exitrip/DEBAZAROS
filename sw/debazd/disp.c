@@ -983,13 +983,13 @@ void disp_status_lines(void)
 		cy = D[d].cy;
 		pthread_mutex_unlock(&mu);
 		if (anim_on(d))
-			sline("display %d: anim", d);
+			sline("display %d: anim", d), sdisp(d, -1, "anim");
 		else if (seq)
-			sline("display %d: slot sequence", d);
+			sline("display %d: slot sequence", d), sdisp(d, -1, "sequence");
 		else if (a && a == dz_capture_addr() && slot < 0)
-			sline("display %d: capture%s", d, bl ? ", BLANK" : "");
+			sline("display %d: capture%s", d, bl ? ", BLANK" : ""), sdisp(d, DZ_SLOT_CAPTURE, bl ? "blank" : "capture");
 		else
-			sline("display %d: slot %d%s", d, slot, bl ? ", BLANK" : "");
+			sline("display %d: slot %d%s", d, slot, bl ? ", BLANK" : ""), sdisp(d, slot, bl ? "blank" : "slot");
 		if (cx || cy)
 			sline("display %d: crop %d %d", d, cx, cy);
 	}

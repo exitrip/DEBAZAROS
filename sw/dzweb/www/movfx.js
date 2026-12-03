@@ -15,7 +15,7 @@ const hex = (v) => "#" + (v >>> 0).toString(16).padStart(6, "0").slice(-6);
 const corruptOf = (v) => ((v / 100) ** 2) * 0.01;
 const sliderOf = (p) => Math.round(Math.sqrt(p / 0.01) * 100);
 
-export function moshCard(slot) {
+export function moshCard(slot, target) {
   statsSlot = slot;
   const p = () => `/movie/${slot()}`;
   const st = h("span.hint", {}, "");
@@ -143,7 +143,17 @@ export function moshCard(slot) {
     st.textContent = run ? "movie playing" : "no movie in this slot";
   });
 
-  return card("Movie effects (target slot)",
+  // the header names the target slot's movie (debazd /status/slots via media.js)
+  const hdr = h("span.chip", {}, "");
+  const upd = () => {
+    const mv = target.movieIn(slot());
+    hdr.textContent = `slot ${slot()}: ${mv || "no movie"}`;
+    hdr.className = "chip " + (mv ? "ok" : "off");
+    hdr.title = mv ? `the effects act on ${mv}` : "start a movie in the target slot first (Movies card)";
+  };
+  target.onChange(upd);
+  upd();
+  return card(["Movie effects", hdr],
     row(null, moshHold, moshOnce),
     row("bloom", bloomN, bloom, smear),
     row("corrupt", corrupt, cval),
@@ -173,9 +183,24 @@ export function moshRefresh(slot) {
     net.message(`/movie/${slot}/af`)));
 }
 
+// Run in the ASCII / slit cards writes the target slot directly: a movie there stops.
+// The button says so before the click (no confirm dialog: shows run live).
+function runWarn(btn, slot, target, base) {
+  const upd = () => {
+    const mv = target.movieIn(slot());
+    btn.textContent = mv ? `Run (stops ${mv.length > 22 ? mv.slice(0, 21) + "…" : mv})` : "Run";
+    btn.title = base + (mv ? `\nthe target slot ${slot()} plays ${mv}: Run stops it` : "");
+    btn.classList.toggle("danger", !!mv);
+    btn.classList.toggle("primary", !mv);   // red text, not on the orange fill
+  };
+  target.onChange(upd);
+  upd();
+  return btn;
+}
+
 // ---- ASCII ----
 
-export function asciiCard(slot, slotPicker) {
+export function asciiCard(slot, slotPicker, target) {
   const p = () => `/ascii/${slot()}`;
   const src = slotPicker();
   src.value = 4; // capture
@@ -238,7 +263,8 @@ export function asciiCard(slot, slotPicker) {
 
   fontSel = font;
   return card("ASCII (source → target slot)",
-    row("source", src, h("button.primary", { title: "/ascii/<d>/run src", onclick: () => send("run", +src.value) }, "Run"),
+    row("source", src, h("label", {}, "→ target"), target.picker()),
+    row(null, runWarn(h("button.primary", { onclick: () => send("run", +src.value) }, "Run"), slot, target, "/ascii/<d>/run src"),
       h("button", { title: "one frame\n/ascii/<d>/once src", onclick: () => send("once", +src.value) }, "Once"),
       h("button", { title: "/ascii/<d>/stop", onclick: () => send("stop") }, "Stop")),
     row("mode", mode, color),
@@ -255,7 +281,7 @@ export function asciiCard(slot, slotPicker) {
 let fontSel = null;
 // ---- slit scan / sample-and-hold (2026-11-19, debazd slit.c) ----
 
-export function slitCard(slot, slotPicker) {
+export function slitCard(slot, slotPicker, target) {
   const p = () => `/slit/${slot()}`;
   const send = (path, ...a) => net.msg(`${p()}/${path}`, ...a);
   const src = slotPicker();
@@ -299,7 +325,8 @@ export function slitCard(slot, slotPicker) {
   });
 
   return card("Slit scan / sample and hold (source → target slot)",
-    row("source", src, h("button.primary", { title: "/slit/<d>/run <src>|capture", onclick: run }, "Run"),
+    row("source", src, h("label", {}, "→ target"), target.picker()),
+    row(null, runWarn(h("button.primary", { onclick: run }, "Run"), slot, target, "/slit/<d>/run <src>|capture"),
       h("button", { title: "/slit/<d>/stop", onclick: () => send("stop") }, "Stop"),
       h("button", { title: "the target black, the write position back to 0\n/slit/<d>/clear", onclick: () => send("clear") }, "Clear")),
     row("mode", mode),

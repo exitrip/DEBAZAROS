@@ -54,6 +54,10 @@ int  mix_dispatch(const dz_msg *m);	/* /mix/... -> dzaudio (mix.c) */
 void status_tick(void);
 int  status_dispatch(const dz_msg *m);	/* /status -> s:text */
 void sline(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* /status/slots records (2026-12-03, web Media tab): who writes a slot
+ * (slot -1 = per display: anim, src = the display), what a display shows */
+void sslot(int slot, const char *kind, const char *name, int src);
+void sdisp(int d, int slot, const char *what);
 void stats_status_lines(void);
 void disp_status_lines(void);
 void lua_status_lines(void);

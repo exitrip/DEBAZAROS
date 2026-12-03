@@ -9,6 +9,15 @@
  * its own variables without waiting for the pixel thread (a line can be a
  * frame old). Also: OSC /status -> s:text, dzweb GET /status.
  * DZ_STATUS_FILE = another path (host tests); "" = no file.
+ *
+ * /status/slots (2026-12-03, web Media tab "Running" row): the same facts
+ * as records, one bundle: /status/slots/display i:d i:slot s:what (slot,
+ * capture, blank, anim, sequence; slot -1 = none), /status/slots/slot
+ * i:slot s:kind s:name i:src per writer (movie, lua, ascii, slit, capture,
+ * black; anim: slot -1, src = the display), then /status/slots i:count.
+ * Cheap: the records of the last build when it is <= 250 ms old, else a
+ * new build (< 1 ms: two /proc reads + the module lines), so many web
+ * pages polling once a second cost about nothing.
  */
 #include "debazd.h"
 #include "dz_ain.h"
@@ -26,7 +35,30 @@
 
 static char  sbuf[8192];
 static size_t so;
-static double last_ms;
+static double last_ms, built_ms = -1e9;
+
+static struct { int slot, src; char kind[8], name[100]; } rec[48];
+static int nrec;
+static struct { int slot; char what[12]; } dsp[DZ_DISPLAYS];
+
+void sslot(int slot, const char *kind, const char *name, int src)
+{
+	if (nrec >= (int)(sizeof(rec) / sizeof(rec[0])))
+		return;
+	rec[nrec].slot = slot;
+	rec[nrec].src = src;
+	snprintf(rec[nrec].kind, sizeof(rec[0].kind), "%s", kind);
+	snprintf(rec[nrec].name, sizeof(rec[0].name), "%s", name ? name : "");
+	nrec++;
+}
+
+void sdisp(int d, int slot, const char *what)
+{
+	if (d < 0 || d >= DZ_DISPLAYS)
+		return;
+	dsp[d].slot = slot;
+	snprintf(dsp[d].what, sizeof(dsp[d].what), "%s", what);
+}
 
 void sline(const char *fmt, ...)
 {
@@ -68,6 +100,10 @@ static void build(void)
 
 	so = 0;
 	sbuf[0] = 0;
+	nrec = 0;
+	built_ms = stats_now();
+	for (int d = 0; d < DZ_DISPLAYS; d++)
+		sdisp(d, -1, "none");
 	strftime(ts, sizeof(ts), "%F %T", localtime(&now));
 	sline("debazd: %s, pid %d, RSS %ld kB, RAM available %ld kB", ts, (int)getpid(),
 	      kb_of("/proc/self/status", "VmRSS:"), kb_of("/proc/meminfo", "MemAvailable:"));
@@ -79,11 +115,13 @@ static void build(void)
 		int audio;
 
 		if (s == DZ_SLOT_CAPTURE)
-			sline("slot %d: capture", s);
+			sline("slot %d: capture", s), sslot(s, "capture", "", -1);
 		else if (s == DZ_SLOT_BLANK)
-			sline("slot %d: black (blanking)", s);
-		if (dz_draw_movie_info(s, name, sizeof(name), &fps, &audio))
+			sline("slot %d: black (blanking)", s), sslot(s, "black", "", -1);
+		if (dz_draw_movie_info(s, name, sizeof(name), &fps, &audio)) {
 			sline("slot %d: movie %s%s", s, name, audio ? (dz_ain_ready(s) ? ", audio -> dzaudio" : ", audio -> HDMI") : "");
+			sslot(s, "movie", name, -1);
+		}
 	}
 	lua_status_lines();
 	ascii_status_lines();
@@ -132,6 +170,16 @@ void status_tick(void)
 
 int status_dispatch(const dz_msg *m)
 {
+	if (!strcmp(m->path, "/status/slots")) {
+		if (stats_now() - built_ms > 250.0)
+			build();
+		for (int d = 0; d < DZ_DISPLAYS; d++)
+			dzd_reply("/status/slots/display", "iis", d, dsp[d].slot, dsp[d].what);
+		for (int k = 0; k < nrec; k++)
+			dzd_reply("/status/slots/slot", "issi", rec[k].slot, rec[k].kind, rec[k].name, rec[k].src);
+		dzd_reply("/status/slots", "i", nrec);
+		return 1;
+	}
 	if (strcmp(m->path, "/status"))
 		return 0;
 	build();

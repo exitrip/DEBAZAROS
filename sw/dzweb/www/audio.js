@@ -15,7 +15,7 @@ const SOURCE_HELP = {
   input: "the audio of the HDMI 2 input",
   i2s: "the I2S input (user I/O pins)",
   tone: "the test tone",
-  off: "no audio",
+  off: "no audio (HDMI 0/1: plain DVI signal, for DVI monitors)",
 };
 let synth, ticks = 0;
 let timer, files = [], outEls = [], fileSel, outSel, loopBox, recName, recSecs, recState, meters;
@@ -50,7 +50,8 @@ function outCard(n) {
   const stop = h("button", { title: `/audio/stop ${n}`, onclick: () => net.msg("/audio/stop", n) }, "Stop");
   outEls[n] = { sel, now };
   return card(OUTS[n].name, row("source", sel), row("playing", now, stop),
-    h("p.hint", {}, n < 2 ? "Any source but off switches the output to HDMI mode with audio."
+    h("p.hint", {}, n < 2 ? "Any source but off switches the output to HDMI mode with audio. Off = a plain DVI signal: " +
+      "use it for a DVI monitor (the HDMI data islands can make one lose sync)."
                           : "I2S needs the user I/O pins set to bclk/lrclk/dout (Effects → /io)."));
 }
 

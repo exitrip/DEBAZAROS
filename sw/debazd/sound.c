@@ -18,7 +18,8 @@
  *        HDMI 0/1: auto  (Linux audio while a PCM plays, else the HDMI 2 input)
  *                  linux | input (HDMI 2) | i2s (I2S DIN) | tone | off
  *        I2S (2):  auto | linux | input | off
- *                  (every source but off = HDMI mode + audio on, I2S on)
+ *                  (every source but off = HDMI mode + audio on, I2S on;
+ *                  off = DVI mode: no data islands, for DVI monitors)
  *
  * The "Linux" part of a source is the driver's route control (amixer: the
  * driver owns those I2S_CTRL bits); the other parts are dz_fields. Without
@@ -190,10 +191,11 @@ static int set_source(int out, const char *src)
 		field(p, !strcmp(src, "tone"));
 		if (!strcmp(src, "auto") || !strcmp(src, "input"))
 			field("/audio/rx/loop", 1);
-		if (!off) {
-			snprintf(p, sizeof(p), "%s/hdmi", tx);
-			field(p, 1);
-		}
+		/* off = a plain DVI signal (2026-12-02): HDMI mode puts data
+		 * islands (AVI InfoFrame, audio packets) on the wire, and a DVI
+		 * monitor on HDMI0 lost sync from them */
+		snprintf(p, sizeof(p), "%s/hdmi", tx);
+		field(p, !off);
 		snprintf(p, sizeof(p), "%s/enable", tx);
 		field(p, !off);
 	} else {

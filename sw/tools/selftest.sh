@@ -613,6 +613,19 @@ check cue-drop-none "/cue/drop \"dr\" 1 0 2"                  q /cue/drop dr 1 /
 check cue-drop-pfx  "/cue/drop \"dr\" 1 2 0"                  q /cue/drop dr 1 "/lfo/*"
 check cue-drop-nocue "no such scene / cue"                     q /cue/drop dr 9 /x
 check cue-drop-get  "/cue/end 0"                               q /cue/get dr 1
+# audio source off = a plain DVI signal (2026-12-02: a DVI monitor on HDMI0 lost sync)
+q /audio/out/0/source tone > /dev/null
+check src-tone-hdmi "/audio/tx0/hdmi\" 1"                     q /audio/tx0/hdmi
+q /audio/out/0/source off > /dev/null
+check src-off-dvi   "/audio/tx0/hdmi\" 0"                     q /audio/tx0/hdmi
+check src-off-en    "/audio/tx0/enable\" 0"                     q /audio/tx0/enable
+# /status/slots (2026-12-03, web Media tab Running row): records, one bundle
+q /slit/6/run 2 > /dev/null
+check slots-slit    "6 \"slit\" \"row\" 2"                       q /status/slots
+check slots-cap     "/status/slots/slot 4 \"capture\""         q /status/slots
+check slots-disp    "/status/slots/display 0"                q /status/slots
+q /slit/6/stop > /dev/null; sleep 0.3
+check slots-gone    "/status/slots 2"                        q /status/slots
 
 kill $PID
 wait $PID 2>/dev/null

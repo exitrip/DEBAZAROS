@@ -70,7 +70,13 @@ started by hand over ssh (setsid too: debazd restart, dzstart.sh,
 plreload.sh, dzweb) was stopped at the logout. Fix: /etc/systemd/logind.conf.d/
 debaz.conf KillUserProcesses=no (sw/tools/image/debaz-logind.conf, recipe
 debaz-sw; set by hand on .236 - cards burnt from the Nov 5 image lack it).
-NEWEST image (Dec 2): `debazaros-20261202-ro.wic.xz` (sha256
+NEWEST image (Dec 3): `debazaros-20261203-mixer.wic.xz` (sha256
+090224e7dbe2b7fb…, build machine ~/dz-sandbox/build-20261203.sh, laptop
+build/images/) = the -20261202-ro image + commit ea603164 (synth on demand
+/synth/start|stop, web Mixer card + /mix/levels meters, mix relay reply-path
+match + 2 s backoff when dzaudio hangs, /cue/drop, cue audio marks); checked
+in rootfs.ext4, NOT yet booted from a card.
+Before: Dec 2 `debazaros-20261202-ro.wic.xz` (sha256
 294e1868888af813…, build machine ~/dz-sandbox/build-20261202.sh, laptop
 build/images/) = the Nov 30 -ro image + /boot READ-ONLY too (debaz-firstboot
 step 4 sets ro on / and /boot; dzroot.sh acts on both; debaz-mac.sh -w

@@ -629,6 +629,9 @@ void slit_status_lines(void)
 {
 	for (int d = 0; d < DZ_SLOTS; d++)
 		if (S[d].run)
+		{
 			sline("slot %d: slit %s from %s %d", d, MODE[S[d].mode], S[d].src == SRC_CAPTURE ? "capture" : "slot",
 			      S[d].src == SRC_CAPTURE ? 4 : S[d].src);
+			sslot(d, "slit", MODE[S[d].mode], S[d].src == SRC_CAPTURE ? 4 : S[d].src);
+		}
 }

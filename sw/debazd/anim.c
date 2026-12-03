@@ -2031,5 +2031,8 @@ void anim_status_lines(void)
 {
 	for (int d = 0; d < DZ_DISPLAYS; d++)
 		if (P[d].run)
+		{
 			sline("display %d: anim %s, %.1f fps", d, P[d].name, P[d].fps_real);
+			sslot(-1, "anim", P[d].name, d);
+		}
 }

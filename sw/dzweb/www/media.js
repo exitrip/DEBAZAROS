@@ -42,12 +42,96 @@ function cleanName(n) {
 // default slot 0 (display 0's home): a movie in a slot no display shows
 // still costs CPU (2026-10-28: a hidden movie in slot 6 took ~55 % of a core)
 const SLOT_NOTE = { 0: "display 0", 2: "display 1", 4: "capture", 11: "black" };
+const pickers = new Set(); // every slot select of the tab: its labels name what runs there
 function slotPicker() {
-  return h("select", { title: "only slots a display shows are visible: 0 = display 0, 2 = display 1 at home\n" +
+  const sel = h("select", { title: "only slots a display shows are visible: 0 = display 0, 2 = display 1 at home\n" +
       "the <s> of /movie/<s>/..., /img/<s>/load, /ascii/<s>/... (/disp/<d> shows which slot a display shows)" },
     [...Array(12).keys()].map((i) => h("option", { value: i, selected: i === 0 },
       `slot ${i}${SLOT_NOTE[i] ? ` (${SLOT_NOTE[i]})` : ""}`)));
+  pickers.add(sel);
+  labelPicker(sel);
+  return sel;
 }
+
+// ---- what runs where (2026-12-03): debazd /status/slots, once per second while the tab is
+// open. The Running row (click = make it the target, ■ = stop it), the slot labels, the
+// target copy next to the ASCII / slit sources, the Run warning and the movie-effects header.
+let run = { disp: [], recs: [] }, pend = { disp: [], recs: [] }, runRow;
+const tgtFns = new Set();
+const short = (n, k = 26) => (n.length > k ? n.slice(0, k - 1) + "…" : n);
+const shownBy = (s) => run.disp.filter((d) => d.slot === s && (d.what === "slot" || d.what === "blank")).map((d) => d.d);
+const writers = (s) => run.recs.filter((r) => r.slot === s && r.kind !== "capture" && r.kind !== "black");
+const what = (r) => r.kind === "movie" || r.kind === "lua" ? `${r.kind} ${short(r.name)}`
+  : r.kind === "anim" ? `anim ${short(r.name)}`
+  : `${r.kind}${r.name !== r.kind ? ` ${r.name}` : ""} ← ${r.src === 4 ? "capture" : `slot ${r.src}`}`;
+const movieIn = (s) => (run.recs.find((r) => r.slot === +s && r.kind === "movie") || {}).name || "";
+
+function labelPicker(sel) {
+  for (const o of sel.options) {
+    const i = +o.value, w = writers(i)[0];
+    o.textContent = `slot ${i}${SLOT_NOTE[i] ? ` (${SLOT_NOTE[i]})` : ""}${w ? ` · ${what(w)}` : ""}`;
+  }
+}
+
+const STOP = { movie: (r) => `/movie/${r.slot}/stop`, lua: (r) => `/lua/${r.slot}/stop`,
+  ascii: (r) => `/ascii/${r.slot}/stop`, slit: (r) => `/slit/${r.slot}/stop`, anim: (r) => `/anim/${r.src}/stop` };
+
+function setTarget(s) {
+  if (+slotSel.value === +s) return;
+  slotSel.value = s;
+  slotSel.dispatchEvent(new Event("change"));
+}
+
+function drawRunning() {
+  const recs = run.recs.filter((r) => STOP[r.kind]);
+  runRow.replaceChildren(...(recs.length ? recs.map((r) => {
+    const by = r.kind === "anim" ? [r.src] : shownBy(r.slot);
+    const where = r.kind === "anim" ? `display ${r.src}` : `slot ${r.slot}${by.length ? ` (display ${by.join("+")})` : ""}`;
+    const chip = h("button.chip" + (by.length ? ".ok" : ".warn") + (r.slot === +slotSel.value ? ".on" : ""), {
+      title: (r.kind === "anim" ? "an image sequence (Image sequences card)" : "make this slot the target slot") +
+        (by.length ? "" : "\nno display shows this slot: it still costs CPU") + (r.name ? `\n${r.name}` : ""),
+      onclick: () => r.slot >= 0 && setTarget(r.slot) }, `${where} · ${what(r)}`);
+    const stop = h("button.chip.off", { title: `stop it\n${STOP[r.kind](r)}`, onclick: () => {
+      net.msg(STOP[r.kind](r)); setTimeout(poll, 300); } }, "■");
+    return h("span", { style: "display:inline-flex;gap:3px;align-items:center;margin-right:6px" }, chip, stop);
+  }) : [h("span.hint", {}, "nothing plays (movies, scripts, ASCII, slit scans, image sequences show here)")]));
+}
+
+function runChanged() {
+  for (const p of pickers) labelPicker(p);
+  drawRunning();
+  for (const f of tgtFns) f();
+}
+
+net.on("/status/slots", (m) => {
+  if (m.path === "/status/slots/display") pend.disp.push({ d: m.args[0], slot: m.args[1], what: m.args[2] });
+  else if (m.path === "/status/slots/slot") pend.recs.push({ slot: m.args[0], kind: m.args[1], name: m.args[2], src: m.args[3] });
+  else if (m.path === "/status/slots") { run = pend; pend = { disp: [], recs: [] }; runChanged(); }
+});
+function poll() {
+  pend = { disp: [], recs: [] };
+  net.msg("/status/slots");
+}
+setInterval(() => {
+  const tab = document.getElementById("tab-media");
+  if (document.hidden || !tab?.classList.contains("active") || !net.connected()) return;
+  poll();
+}, 1000);
+
+// for the effect cards (movfx.js): a copy of the target select, what plays in a slot, a
+// callback when the target or what runs changes
+const target = {
+  picker() {
+    const sel = slotPicker();
+    sel.title = "the target slot (the same as the one at the top of the tab)";
+    sel.value = slotSel.value;
+    sel.onchange = () => setTarget(sel.value);
+    slotSel.addEventListener("change", () => { sel.value = slotSel.value; });
+    return sel;
+  },
+  movieIn,
+  onChange(fn) { tgtFns.add(fn); },
+};
 
 async function refresh() {
   try {
@@ -182,6 +266,8 @@ export function init(root) {
   };
   slotSel.addEventListener("change", posLoad);
   slotSel.addEventListener("change", fxRefresh);
+  slotSel.addEventListener("change", runChanged);
+  runRow = h("div.status", {});
   movieAudio = h("select", { title: "where the movie's own audio track plays\n" +
       "the <audio> of /movie/<s>/play \"<file>\" <fps> <audio>: bits 1 HDMI 0, 2 HDMI 1, 4 I2S" },
     h("option", { value: 0 }, "no audio"), h("option", { value: 1 }, "HDMI 0"),
@@ -199,6 +285,7 @@ export function init(root) {
   root.append(
     h("div.row", {}, h("label", {}, "target slot"), slotSel,
       h("button", { title: "dzweb HTTP GET /media (file lists, free space)", onclick: refresh }, "Refresh lists"), freeEl),
+    h("div.row", {}, h("label", { title: "/status/slots, once per second: who writes which slot" }, "running"), runRow),
     h("div.grid", {},
       card(`${KINDS.img.title} (${KINDS.img.dir})`, dropZone("img"), uploads.img, lists.img,
         h("p.hint", {}, "→ sprite loads the image as the sprite selected in the Sprites card (PNG transparency kept).")),
@@ -215,9 +302,9 @@ export function init(root) {
           "is too slow) at the position in the slot; " +
           "a display shows a window of the slot (Wall tab). File names change to A-Z a-z 0-9 . _ - on upload.")),
       anim.playerCard(),
-      movfx.moshCard(() => slotSel.value),
-      movfx.asciiCard(() => slotSel.value, slotPicker),
-      movfx.slitCard(() => slotSel.value, slotPicker),
+      movfx.moshCard(() => slotSel.value, target),
+      movfx.asciiCard(() => slotSel.value, slotPicker, target),
+      movfx.slitCard(() => slotSel.value, slotPicker, target),
       card(`${KINDS.audio.title} (${KINDS.audio.dir})`, dropZone("audio"), uploads.audio, lists.audio,
         row("play on", audioOut, h("button", { title: "/audio/stop", onclick: () => net.msg("/audio/stop") }, "Stop all")),
         h("p.hint", {}, "Recordings from the Audio tab land here. HDMI 0 + 1 for a movie = the same " +
@@ -269,12 +356,14 @@ function fxRefresh() {
 
 export function connected() {
   refresh();
+  poll();
   fxRefresh();
   anim.playerShow();
 }
 
 export function show() {
   refresh();
+  poll();
   fxRefresh();
   anim.playerShow();
 }

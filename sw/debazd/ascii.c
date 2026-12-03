@@ -753,5 +753,8 @@ void ascii_status_lines(void)
 {
 	for (int d = 0; d < DZ_SLOTS; d++)
 		if (A[d].run)
+		{
 			sline("slot %d: ascii %s from slot %d, %d cols", d, MODE[A[d].mode], A[d].src, A[d].cols);
+			sslot(d, "ascii", MODE[A[d].mode], A[d].src);
+		}
 }

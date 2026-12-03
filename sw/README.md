@@ -1507,7 +1507,17 @@ sequence; every slot's writer (movie + where its audio goes, lua, ascii,
 slit, capture, black); running LFOs (shape, timing, fast, sync / clock,
 target); the cue position; audio react; /audio/play players; dzaudio.
 Cost: ~1 ms per build (two /proc reads) = ~0.1 % of a core at 1 Hz.
-`edge.py` logs any leftover activity from it after each group. Example:
+`edge.py` logs any leftover activity from it after each group.
+
+`/status/slots` (2026-12-03, for the web Media tab's "running" row, the slot
+labels, the target copy in the ASCII / slit cards and the Run warning) =
+the same facts as records in one bundle: `/status/slots/display i:d i:slot
+s:what` (slot | capture | blank | anim | sequence; slot -1 = none), one
+`/status/slots/slot i:slot s:kind s:name i:src` per writer (movie, lua,
+ascii, slit, capture, black; anim: slot -1, src = the display), then
+`/status/slots i:count`. It answers from the last build when that is at
+most 250 ms old, so web pages that poll once a second cost about nothing.
+A module that writes slots calls sslot() next to its sline(). Example:
 
 ```
 debazd: 2026-11-23 03:24:45, pid 619, RSS 2096 kB, RAM available 95080 kB
