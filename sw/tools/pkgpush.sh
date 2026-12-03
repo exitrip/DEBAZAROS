@@ -40,6 +40,7 @@ for p in "$@"; do
 	echo "== $p ($tar)"
 	$BSSH "cd $DEPLOY && rpm2cpio $tar | cpio -t --quiet" | sed 's#^\./#/#; s#^#   #'
 	[ $DRY = 1 ] && continue
+	eval "$TSSH" "'{ command -v dzroot.sh > /dev/null && sudo -n dzroot.sh rw > /dev/null; } || true'"	# read-only root: rw until the next boot
 	# the top-level entries only (never "." = the unit's /), and existing
 	# folders keep their owner and mode (--no-overwrite-dir)
 	$BSSH "set -e; d=\$(mktemp -d); cd \$d; rpm2cpio ~/$DEPLOY/$tar | cpio -idm --quiet; tar czf - --owner=0 --group=0 \$(ls -A); cd /; rm -rf \$d" |

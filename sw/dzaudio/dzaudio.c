@@ -69,6 +69,10 @@
  *                                      0 = off); kept by the presets
  *   /mix/streams                       s: "s<n>:<frames buffered>/<under>/<drop>"
  *   /mix/ping                          -> /mix/pong
+ *   /mix/levels                        s: "<peak per output channel> | <peak per
+ *                                      stereo input>" since the last query (web)
+ *   /mix/info                          i:outputs i:fx i:voices i:first stream input
+ *                                      s:"<sink>:<channels>:<DEBAZ dev>;..."
  *
  * libfluidsynth and libasound are opened with dlopen (the Vitis toolchain
  * has no headers; as dzlua): the prototypes below are the libraries' own.
@@ -236,6 +240,9 @@ static strm_t strm[DZA_STREAMS];
 
 /* stats (audio thread writes, control thread reads: approximate is fine) */
 static volatile double cpu_avg, cpu_max, render_avg;
+/* peak meters (2026-12-02, web Mixer card): the largest |sample| since the
+ * last /mix/levels, per output channel and per stereo input */
+static volatile float out_pk[MAX_OUTCH], in_pk[N_IN];
 static volatile unsigned long periods;
 
 static long ms_now(void)
@@ -583,6 +590,25 @@ static int strm_read(strm_t *t, float *l, float *r)
 	return 1;
 }
 
+static float peak(const float *a, int n)
+{
+	float m = 0.0f;
+
+	for (int t = 0; t < n; t++) {
+		float v = fabsf(a[t]);
+
+		if (v > m)
+			m = v;
+	}
+	return m;
+}
+
+static void hold(volatile float *pk, float v)
+{
+	if (v > *pk)
+		*pk = v;
+}
+
 /* ---- the audio thread ------------------------------------------------------ */
 typedef struct { uint8_t in, out; float g; } route_t;
 
@@ -636,6 +662,14 @@ static void *audio_thread(void *arg)
 		for (int k = 0; k < nplan; k++)
 			if (live[plan[k].in])
 				mac(outb[plan[k].out], inb[plan[k].in], plan[k].g, period);
+		for (int i = 0; i < N_IN; i++)		/* meters: live inputs only */
+			if (live[2 * i] || live[2 * i + 1]) {
+				float l = peak(inb[2 * i], period), r = peak(inb[2 * i + 1], period);
+
+				hold(&in_pk[i], l > r ? l : r);
+			}
+		for (int o = 0; o < noutch; o++)
+			hold(&out_pk[o], peak(outb[o], period));
 		for (int s = 0; s < nsink; s++) {
 			sink_t *k = &sink[s];
 
@@ -950,6 +984,24 @@ static void on_msg(dz_msg *m, void *ctx)
 				o += (size_t)snprintf(s + o, sizeof(s) - o, "%ss%d:dev0x%x:%u/%u/%u", o ? " " : "", n,
 						      strm[n].mask, strm[n].wr - strm[n].rd, strm[n].under, strm[n].drop);
 		reply("/mix/streams", "s", o ? s : "none");
+	} else if (!strcmp(m->path, "/mix/levels")) {
+		/* s: "<out peaks> | <input peaks>" (0..1+, 3 decimals), held since
+		 * the last query; inputs = the stereo inputs 0..N_IN-1 */
+		for (int q = 0; q < noutch && o < sizeof(s) - 16; q++) {
+			o += (size_t)snprintf(s + o, sizeof(s) - o, "%.3f ", (double)out_pk[q]);
+			out_pk[q] = 0.0f;
+		}
+		o += (size_t)snprintf(s + o, sizeof(s) - o, "|");
+		for (int i = 0; i < N_IN && o < sizeof(s) - 16; i++) {
+			o += (size_t)snprintf(s + o, sizeof(s) - o, " %.3f", (double)in_pk[i]);
+			in_pk[i] = 0.0f;
+		}
+		reply("/mix/levels", "s", s);
+	} else if (!strcmp(m->path, "/mix/info")) {
+		/* i:output channels i:fx on i:voices i:stream base s:"<sink>:<channels>:<DEBAZ dev or -1>;..." */
+		for (int k = 0; k < nsink && o < sizeof(s) - 80; k++)
+			o += (size_t)snprintf(s + o, sizeof(s) - o, "%s%s:%d:%d", k ? ";" : "", sink[k].name, sink[k].ch, sink[k].debaz);
+		reply("/mix/info", "iiiis", noutch, fxon, F.voices(synth), IN_STRM, s);
 	} else if (!strcmp(m->path, "/mix/panic")) {
 		F.system_reset(synth);
 	} else {

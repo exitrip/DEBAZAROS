@@ -14,11 +14,20 @@
 #      folders /home/ebaz/{img,movies,audio} move there and the old paths
 #      become symlinks. Without the partition (no free space, e.g. a card
 #      whose root was grown by hand) /media/debaz is a folder on the root.
-#   4. The MAC: debaz-mac.sh --firstboot (reboots once if it writes one)
+#   4. Read-only root (2026-11-30; /boot too since 2026-12-02): with the
+#      data partition mounted, the fstab lines of / and /boot get "ro" (from
+#      the next boot on; the reboot of step
+#      5 on a new card). Before that, while / is still writable: the
+#      machine-id and the ssh host keys, so they stay the same at every
+#      boot. /data/debaz/root-rw = keep / read-write (sudo dzroot.sh
+#      boot-rw). With / read-only, /var/lib, /var/cache, /var/spool and
+#      /srv are tmpfs copies (Yocto volatile-binds: they bind only when
+#      /var/lib cannot be written), /tmp and /var/log are tmpfs already.
+#   5. The MAC: debaz-mac.sh --firstboot (reboots once if it writes one)
 #
 # Overrides for tests (e.g. a loop device): DZ_DISK (/dev/mmcblk0), DZ_PART
 # (partition name prefix, default ${DZ_DISK}p), DZ_MEDIA, DZ_DATA, DZ_FSTAB,
-# DZ_HOME (/home/ebaz), DZ_USER (ebaz), DZ_NOMAC=1 (skip step 4),
+# DZ_HOME (/home/ebaz), DZ_USER (ebaz), DZ_NOMAC=1 (skip step 5), DZ_NORO=1 (skip step 4),
 # DZ_NOMOUNT=1 (make and format partitions, but no fstab and no mounts).
 set -u
 DISK=${DZ_DISK:-/dev/mmcblk0}
@@ -147,9 +156,53 @@ folders() {
 	fi
 }
 
+
+# ---- 4. read-only root -------------------------------------------------------------
+# the options of the fstab lines of / and /boot -> ro (read-only) or defaults
+# (read-write); other options stay. Prints the new fstab (same rule in
+# dzroot.sh). /boot (FAT, the line comes from wic) is written only by
+# debaz-mac.sh -w (uEnv.txt), which remounts it; read-only, a power cut
+# leaves no dirty FAT (2026-12-02).
+fstab_root() {	# ro|rw file
+	awk -v w="$1" 'BEGIN { OFS = "\t" }
+		!/^[[:space:]]*#/ && ($2 == "/" || $2 == "/boot") {
+			n = split($4, o, ","); s = ""
+			for (i = 1; i <= n; i++)
+				if (o[i] != "ro" && o[i] != "rw" && o[i] != "defaults")
+					s = s (s ? "," : "") o[i]
+			$4 = (w == "ro" ? "ro" : "defaults") (s ? "," s : "")
+		}
+		{ print }' "$2"
+}
+rootro() {
+	[ "${DZ_NORO:-0}" = 1 ] && return 0
+	# no data partition = no writable place for settings and shows: stay rw
+	if [ "${DZ_NOMOUNT:-0}" != 1 ] && ! mountpoint -q "$DATA"; then
+		return 0
+	fi
+	want=ro
+	[ -e "$DATA/debaz/root-rw" ] && want=rw
+	new=$(fstab_root "$want" "$FSTAB") || return 0
+	[ "$new" = "$(cat "$FSTAB")" ] && return 0		# done before
+	if [ ! -w / ] && [ "$FSTAB" = /etc/fstab ]; then	# root-rw set on a read-only root
+		mount -o remount,rw / || { log "remount rw failed: fstab unchanged"; return 0; }
+	fi
+	if [ "$want" = ro ] && [ "$FSTAB" = /etc/fstab ]; then
+		# identity that must not change at every boot, while / can be written
+		[ -s /etc/machine-id ] || systemd-machine-id-setup > /dev/null 2>&1 ||
+			log "machine-id: systemd-machine-id-setup failed"
+		if command -v ssh-keygen > /dev/null && [ ! -e /etc/ssh/ssh_host_ed25519_key ]; then
+			ssh-keygen -A > /dev/null 2>&1 && log "ssh host keys made" || log "ssh-keygen -A failed"
+		fi
+	fi
+	printf '%s\n' "$new" > "$FSTAB.dz" && mv "$FSTAB.dz" "$FSTAB" && sync &&
+		log "/ and /boot are read-$([ $want = ro ] && echo only || echo write) from the next boot ($FSTAB)"
+}
+
 make_parts
 mounts
 folders
+rootro
 if [ "${DZ_NOMAC:-0}" != 1 ] && [ -x /usr/sbin/debaz-mac.sh ]; then
 	/usr/sbin/debaz-mac.sh --firstboot
 fi

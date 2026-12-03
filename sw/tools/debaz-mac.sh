@@ -66,6 +66,17 @@ echo "hostname:      $(cat /etc/hostname)"
 mac=$(echo "$mac" | tr 'A-F' 'a-f')
 valid "$mac" || { echo "not a unicast MAC: $mac"; exit 1; }
 
+# / and /boot are read-only after the first boot (debaz-firstboot step 4,
+# 2026-12-02): writable for these writes (uEnv.txt, /etc/hostname) only,
+# read-only again at the end, also on errors
+rodirs=
+for m in /boot /; do
+	if awk -v m="$m" '$2 == m && $1 != "rootfs" { split($4, o, ","); r = o[1] } END { exit r == "ro" ? 0 : 1 }' /proc/mounts; then
+		mount -o remount,rw "$m" || { echo "cannot remount $m read-write"; exit 1; }
+		rodirs="$rodirs $m"
+	fi
+done
+[ -n "$rodirs" ] && trap 'sync; for m in $rodirs; do mount -o remount,ro "$m"; done' EXIT
 # keep other uEnv.txt lines; ours are dz_ethaddr and uenvcmd
 tmp=$UENV.new
 { [ -f $UENV ] && grep -v -e '^dz_ethaddr=' -e '^uenvcmd=' $UENV || true

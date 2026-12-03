@@ -41,6 +41,59 @@ What is built but not yet exercised by hand. Bench board .236 (debaz-7130d5,
 HEAD software by hand). Tick an item with the date when it passes; add new
 untested work here, not in other sections.
 
+- [ ] Read-only root, image `debazaros-20261130-ro` (2026-11-30). 2026-12-02,
+  card in a new unit, debaz-14ba89 = 10.42.0.27 (boot watched on the UART
+  by the user): PASSED / ro root, write refused, /var/lib tmpfs copy, /data
+  + /media rw, MAC 0a:4f:4f:14:ba:89 from the CID, machine-id + 3 ssh host
+  keys, passthrough show + 73 sigils seeded, all units active, no failed
+  unit; dzroot rw -> write -> ro works with debazd running. Network: ping
+  1400 B 0.63 ms avg / 0 loss; TCP 94 Mb/s both ways (line rate, PHY is
+  100 Mb), board 89 % idle while receiving; OSC /ping 0.40 ms median, p99
+  0.59, 0/200 lost; /state 49 KB in 5 ms; field writes 15k msg/s (51 of
+  45000 dropped), /ping 5k/s 0 lost; LFO setters capped at ~2100 msg/s:
+  NOT the journal line per message (removed anyway: only on/target log) but
+  lfo.c dispatch = 16 x 28 snprintf + OSC pattern matches per message. FIXED
+  2026-12-02: literal /lfo/<n>/<op> parsed directly (patterns keep the
+  loop; sim: wildcards, query, bad addresses unchanged, make test passes);
+  ON .27: 10k msg/s, 0 drops; an unpaced 230k msg/s flood = eth0 rx errors
+  (MAC overrun) + socket drops, no harm; dzweb: / 20 ms, upload 20 MB to
+  /media 5.2 MB/s (SD write), download 11.7 MB/s (line), identical, delete
+  ok. Found: debaz-firstboot raced the nofail /data mount on later boots
+  ("mount /data failed: already mounted") -> unit After=data.mount
+  media-debaz.mount (2026-12-02, next image). Reboot (user, 2026-12-02):
+  same DHCP address, MAC, machine-id 809c0142, and the ssh host keys offered
+  = the files on the ro root (ED25519 SHA256:TUHQX4nk9i5Z...): PASSED. Note:
+  no RTC and the timesync clock file is in the tmpfs /var/lib, so every boot
+  starts at the build date (2021-11-19) until NTP (early files get 2021
+  times; harmless today; fix = the clock file on /data). make install
+  against the ro root (2026-12-02): PASSED after a fix: hdmi2's install
+  step wrote /home/ebaz/bin BEFORE the dzroot rw line -> dzroot rw is now
+  the first step of `make install` (and in hdmi2/Makefile). .27 now has a
+  dev copy in /home/ebaz/{bin,www} (newer debazd with the LFO fix) and its
+  root stays rw until the next boot. Power cut (user, 2026-12-02): two
+  movies uploaded in the web UI, both playing, power cut, boot: PASSED. /
+  was RW at the cut (after make install): kernel journal recovery, fsck
+  clean, ro again; /data journal recovered, clean; media exFAT dirty but
+  fsck.exfat -n: no errors; /boot vfat dirty bit only (fsck.vfat -n); both
+  movies md5-identical to board-media/movies/. All units active. Second
+  cut, / read-only from boot + /boot remounted ro by hand, both movies
+  playing: PASSED, / needed NO journal recovery (fsck clean), /data
+  recovered, movies identical. /boot READ-ONLY (user: very important,
+  2026-12-02): debaz-firstboot step 4 sets ro on / AND /boot, dzroot.sh
+  acts on both, debaz-mac.sh -w remounts / and /boot for its writes (tested
+  on .27 with the same MAC: both ro after, no FAT dirty bit). Installed on
+  .27 by hand (/usr/sbin/debaz-firstboot.sh, debaz-mac.sh, /usr/bin/dzroot.sh
+  + dev copies), fstab both ro, the old FAT dirty bit cleared (fsck.vfat -a).
+  OPEN: a power cut with /boot ro from boot (dirty bit must stay clear);
+  the exFAT media partition is rw by design, so a cut always leaves its
+  dirty flag (fsck.exfat -n: no errors both times; no checker at boot).
+  Original item:
+  card: first boot writable (partitions, machine-id, ssh keys, MAC reboot),
+  second boot `/` ro (`dzroot.sh` status; /var/lib a tmpfs copy); same
+  hostname, ssh host key and DHCP address at the 3rd boot; debazd, dzweb,
+  cues, uploads, Lua scripts, dzaudio, movies work; `make install` from the
+  laptop (remount rw); power cut during playback, then boot (no fsck
+  trouble). Only tested: the fstab step on the laptop, dzroot.sh on .137.
 - [ ] Image `debazaros-20261123-sigils` first boot (2026-11-23): sigils
   copied once into /media/debaz/img (73 sigil-*.png, marker
   /media/debaz/.debaz-sigils; a second boot copies nothing), show
@@ -703,6 +756,19 @@ restart on failure, and a start scene (a show / cue from `/data/shows`,
 see section 15) instead of only the mixer boot setup.
 
 ### Read-only root (after the above works)
+
+DONE 2026-11-30 (image `debazaros-20261130-ro`, NOT yet booted from a card):
+debaz-firstboot step 4 = fstab `ro` on `/` from the second boot (with /data
+mounted; machine-id + ssh host keys made first), `sw/tools/dzroot.sh`
+(status / rw / ro / boot-rw / boot-ro, flag /data/debaz/root-rw), make
+install / pkgpush / pushfonts remount rw first. The image keeps the
+volatile-binds units (/var/lib etc. become tmpfs copies when / is
+read-only). The Yocto `read-only-rootfs` feature was NOT used: it makes
+the machine-id and the ssh host keys new at every boot (new DHCP address,
+ssh key warnings) and leaves no writable first boot for partitions, fstab
+and the MAC. sw/README.md "Read-only root".
+
+The plan before:
 
 Yocto `read-only-rootfs` image feature: `/` mounted read-only, `/var`
 volatile (tmpfs), writable things bind-mounted from `/data` (ssh host

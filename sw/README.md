@@ -78,6 +78,40 @@ Everything that must survive a reboot and changes goes to `/data`
 becomes read-only later (ROADMAP.md section 10 lists what still writes to
 it). Paths: `lib/dz_path.h` (`DZ_DATA_DIR`).
 
+## Read-only root (2026-11-30; /boot since 2026-12-02)
+
+From the second boot of a card on, `/` and `/boot` are read-only: a power
+cut cannot damage the system. `/boot` (FAT: BOOT.BIN, uImage, system.dtb,
+uEnv.txt; its fstab line comes from wic) was the weak point: always
+mounted read-write, every power cut left a dirty FAT. Only `debaz-mac.sh
+-w` writes it (uEnv.txt, and /etc/hostname on /): it remounts / and /boot
+read-write for that write and read-only again at the end. debaz-firstboot (step 4) sets the fstab option `ro` on
+`/` when the data partition `/data` is mounted (a card without free space
+keeps a writable root). Before that, on the first boot, it makes sure the
+machine-id and the ssh host keys are written, so they stay the same at
+every boot (the DHCP address and the ssh key of a unit do not change). The
+first boot is writable and ends with the MAC reboot, so the change comes at
+once on a new card.
+
+Writable with `/` read-only: `/data` (settings, shows), `/media/debaz`
+(media, scripts, saved frames), `/tmp`, `/run`, `/var/log`. `/var/lib`,
+`/var/cache`, `/var/spool` and `/srv` are tmpfs copies (Yocto
+volatile-binds, which bind only when `/var/lib` cannot be written): what is
+written there (timesync clock, ntp drift, ALSA state, the pkgpush file
+lists) is lost at the next boot. debazd, dzweb, dzaudio and the boot
+scripts write only to those places (tested on .137: a live `dzroot.sh ro`
+with all services running, debazd answered).
+
+`sw/tools/dzroot.sh` (in /usr/bin, acts on / and /boot together):
+`dzroot.sh` = status (now, at boot, keep-rw flag); `sudo dzroot.sh rw` =
+read-write now, until the next boot;
+`ro` = read-only now; `boot-rw` = read-write at every boot (flag
+`/data/debaz/root-rw`, which debaz-firstboot reads); `boot-ro` = read-only
+again from the next boot. `make install`, `tools/pkgpush.sh` and
+`tools/pushfonts.sh` call `sudo -n dzroot.sh rw` first (no-op on a card
+without dzroot.sh or with a writable root), so a development install works
+as before and the root is read-only again after the next boot.
+
 ## Services, restart and memory (2026-11-19)
 
 Units (`tools/image/*.service`, `tools/dzrun.sh` = the command of each;
@@ -824,6 +858,16 @@ idle 5.4 % of a core (old fluidsynth program ~7 %), 12 voices 18 %
 (fluidsynth 15 %, mix NEON 3 %), RSS 18 MB. Not in debazd's state / cues
 yet. `sudo dzsynth.sh start [outs] [sf] [fx] [routing]` starts it;
 dzstart.conf `SYNTH="0,1"` at boot.
+**On demand (2026-12-02, tested on .236):** keep `SYNTH=` empty (off at
+boot: idle it costs ~7 % of a core and ~18 MB RAM). debazd `/synth/start
+[outs]` (default "0,1"), `/synth/stop`, `/synth` (reply s: running |
+starting | stopped) run dzsynth.sh in its own systemd scope
+(`systemd-run --scope`: a debazd restart does not kill it; tested).
+Lua `midi.*`: when "FLUID Synth" is missing, the first call sends
+/synth/start and waits (1-3 s, max 10; dzlua's open is safe to retry, an
+EBUSY connect from dzsynth.sh's wiring counts as connected). Web: Audio
+tab, card "MIDI synth" (state chip, outputs, Start / Stop).
+`/run/debaz/status`: "dzaudio: off" or running.
 Stream inputs (2026-11-22, `lib/dz_ain.h`): 16 stereo inputs (in 18-33 =
 s0..s15), each a FIFO `/tmp/dzin.<n>` (S16LE 48 kHz stereo) that dzaudio
 makes and holds open read-write. While dzaudio runs it owns hw:DEBAZ,0/1,

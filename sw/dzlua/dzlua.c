@@ -771,6 +771,7 @@ static struct {
 	int  (*f_pollfd)(void *, void *, unsigned, short);
 	void  *seq, *pseq;			/* main client, panic client */
 	int    port, pport, queue, fd, on;
+	int    made, cmain;			/* ports + queue made; main port connected (a retry after a failed connect) */
 	double t0;				/* script time of the queue's 0 */
 	char   err[160];
 } M = { .fd = -1 };
@@ -824,7 +825,11 @@ static int connect_dest(void *seq, int port, const char *dest)
 {
 	sq_addr a;
 
-	if (M.f_parse(seq, &a, dest) < 0 || M.f_connect(seq, port, a.client, a.port) < 0) {
+	int r;
+
+	/* -EBUSY = connected already: dzsynth.sh wires every "dzlua" port when
+	 * the synth comes up, maybe before midi.open()'s retry */
+	if (M.f_parse(seq, &a, dest) < 0 || ((r = M.f_connect(seq, port, a.client, a.port)) < 0 && r != -EBUSY)) {
 		snprintf(M.err, sizeof(M.err), "no MIDI destination \"%s\" (sudo dzsynth.sh start? aconnect -l)", dest);
 		return -1;
 	}
@@ -860,19 +865,26 @@ DZL int dzl_midi_open(const char *dest)
 		M.seq = NULL;
 		return -1;
 	}
-	snprintf(name, sizeof(name), "dzlua %d", slot_no);
-	M.f_name(M.seq, name);
-	snprintf(name, sizeof(name), "dzlua %d panic", slot_no);
-	M.f_name(M.pseq, name);
-	M.port = M.f_port(M.seq, "out", 1 | 32 /* READ | SUBS_READ */, 2 | (1u << 20) /* MIDI_GENERIC | APPLICATION */);
-	M.pport = M.f_port(M.pseq, "panic", 1 | 32, 2 | (1u << 20));
-	if (M.port < 0 || M.pport < 0 || (M.queue = M.f_queue(M.seq)) < 0) {
-		snprintf(M.err, sizeof(M.err), "ALSA sequencer: no port / queue");
-		return -1;
+	if (!M.made) {			/* once: midi.open() may retry (the synth starts) */
+		snprintf(name, sizeof(name), "dzlua %d", slot_no);
+		M.f_name(M.seq, name);
+		snprintf(name, sizeof(name), "dzlua %d panic", slot_no);
+		M.f_name(M.pseq, name);
+		M.port = M.f_port(M.seq, "out", 1 | 32 /* READ | SUBS_READ */, 2 | (1u << 20) /* MIDI_GENERIC | APPLICATION */);
+		M.pport = M.f_port(M.pseq, "panic", 1 | 32, 2 | (1u << 20));
+		if (M.port < 0 || M.pport < 0 || (M.queue = M.f_queue(M.seq)) < 0) {
+			snprintf(M.err, sizeof(M.err), "ALSA sequencer: no port / queue");
+			return -1;
+		}
+		M.made = 1;
 	}
-	if (dest && *dest && strcmp(dest, "none") &&
-	    (connect_dest(M.seq, M.port, dest) < 0 || connect_dest(M.pseq, M.pport, dest) < 0))
-		return -1;
+	if (dest && *dest && strcmp(dest, "none")) {
+		if (!M.cmain && connect_dest(M.seq, M.port, dest) < 0)
+			return -1;
+		M.cmain = 1;
+		if (connect_dest(M.pseq, M.pport, dest) < 0)
+			return -1;
+	}
 	memset(&e, 0, sizeof(e));
 	M.f_ctlq(M.seq, M.queue, SQ_START, 0, NULL);
 	M.f_drain(M.seq);

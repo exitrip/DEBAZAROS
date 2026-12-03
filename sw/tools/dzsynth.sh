@@ -17,6 +17,8 @@
 #   Routing while it runs: dzctl -p 9002 /mix/route <in> <pair> [gain],
 #   /mix/preset, /mix/routes, /mix/status (sw/README.md "dzaudio").
 #   Run with sudo for real-time priority.
+# Normally started on demand (2026-12-02): debazd /synth/start | /synth/stop
+# (web Audio tab, Lua midi.* when the synth is off); off at boot (SYNTH=).
 # Measured on the board (2026-11-20, fluidsynth, 48 kHz, 2 cores, fx off):
 # idle ~7 % of a core, 8 piano notes 12 %, 20 string notes 67 %; fx on:
 # 25 % / ~100 %.

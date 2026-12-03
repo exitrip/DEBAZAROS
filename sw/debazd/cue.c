@@ -22,7 +22,8 @@
  *                s:kind i:scenes i:cues f:follow f:left (-1 = none, -2 =
  *                waiting for the end of its media) i:loop
  *   /cue/list <scene> -> /cue f:num s:name s:kind i:set f:fade s:curve
- *                s:transition s:looks f:follow i:end, /cue/end i:count
+ *                s:transition s:looks f:follow i:end s:audio (own /mix/...,
+ *                /audio/tx..., /audio/out/<n>/source keys; 2026-12-02), /cue/end i:count
  *   /cue/get <scene> <num> (its set), /cue/resolve <scene> <num> ->
  *                /cue/target s:key s:address args..., /cue/end i:count
  *   /cue/delete | name | move <scene> <num> [s:name | f:newnum]
@@ -41,6 +42,9 @@
  *                without recording; /cue/add <scene> <num> <address> args...
  *                puts one target into its set (same address = replaced).
  *                A playlist from the web (Media tab) is built with these
+ *   /cue/drop <scene> <num> <address>|<prefix>*   remove own targets
+ *                (2026-12-02; web: Own inspector ✕) -> /cue/drop s f:num
+ *                i:removed i:left
  *   /cue/look <scene> <num> add|remove <look>,  /cue/look <scene> <num> clear
  *   /look/save <name>     the targets that differ from the current cue (or
  *                from the baseline before any cue) -> a new look
@@ -1818,7 +1822,7 @@ int cue_dispatch(const dz_msg *m)
 	} else if (!strcmp(p, "/cue/go") || !strcmp(p, "/cue/get") || !strcmp(p, "/cue/resolve") ||
 		   !strcmp(p, "/cue/delete") || !strcmp(p, "/cue/name") || !strcmp(p, "/cue/fade") ||
 		   !strcmp(p, "/cue/look") || !strcmp(p, "/cue/move") || !strcmp(p, "/cue/follow") ||
-		   !strcmp(p, "/cue/add")) {
+		   !strcmp(p, "/cue/add") || !strcmp(p, "/cue/drop")) {
 		int s = n >= 1 ? scene_of(&a[0]) : -1, i = s >= 0 && n >= 2 ? cue_of(s, &a[1]) : -1;
 
 		if (i < 0) {
@@ -1848,6 +1852,14 @@ int cue_dispatch(const dz_msg *m)
 				return 1;
 			}
 			dzd_reply("/cue/add", "sfi", S[s].name, (float)c->num, c->set.n);
+		} else if (!strcmp(p, "/cue/drop") && n >= 3 && a[2].type == 's' && a[2].s[0] == '/') {
+			/* remove own targets (2026-12-02): an address, or "<prefix>*"
+			 * (e.g. /lua/2/ + *); the resolved state then takes the value from
+			 * the cue before / the baseline */
+			int gone = st_list_drop(&c->set, a[2].s);
+
+			dzd_log("cue: drop %s %g %s (%d targets)\n", S[s].name, c->num, a[2].s, gone);
+			dzd_reply("/cue/drop", "sfii", S[s].name, (float)c->num, gone, c->set.n);
 		} else if (!strcmp(p, "/cue/get")) {
 			reply_list("/cue/target", "/cue/end", &c->set);
 		} else if (!strcmp(p, "/cue/resolve")) {
@@ -1974,8 +1986,18 @@ int cue_dispatch(const dz_msg *m)
 
 			for (int k = 0; k < c->nlooks; k++)
 				snprintf(lk + strlen(lk), sizeof(lk) - strlen(lk), "%s%s", k ? "," : "", c->looks[k]);
-			dzd_reply("/cue", "fssifsssfi", (float)c->num, c->name, kind_names[c->kind], c->set.n, c->fade,
-				  c->curve, tnames[mode_of(c->mode, c->fade)], lk, c->follow, c->follow_end);
+			char au[400] = "";	/* own targets that change the sound path (2026-12-02) */
+
+			for (int t = 0; t < c->set.n; t++) {
+				const char *k = c->set.t[t].key;
+
+				if ((!strncmp(k, "/mix/", 5) || !strncmp(k, "/audio/tx", 9) ||
+				     (!strncmp(k, "/audio/out/", 11) && strstr(k, "/source"))) &&
+				    strlen(au) + strlen(k) + 2 < sizeof(au))
+					snprintf(au + strlen(au), sizeof(au) - strlen(au), "%s%s", au[0] ? " " : "", k);
+			}
+			dzd_reply("/cue", "fssifsssfis", (float)c->num, c->name, kind_names[c->kind], c->set.n, c->fade,
+				  c->curve, tnames[mode_of(c->mode, c->fade)], lk, c->follow, c->follow_end, au);
 		}
 		dzd_reply("/cue/end", "i", S[s].n);
 	} else if (!strcmp(p, "/look/save") && n >= 1 && a[0].type == 's') {

@@ -45,7 +45,7 @@ async function loadCues() {
   cueBody.replaceChildren(...cues.map(cueRow));
 }
 
-function cueRow([num, name, kind, nset, fade, curve, mode, looks, follow, fend]) {
+function cueRow([num, name, kind, nset, fade, curve, mode, looks, follow, fend, audio]) {
   const n = net.float(num);
   const nameIn = h("input", { type: "text", value: name, style: "width:9em",
     title: `/cue/name <scene> ${fmt(num)} "<name>"`, onchange: () => send("/cue/name", sc(), n, nameIn.value) });
@@ -74,14 +74,16 @@ function cueRow([num, name, kind, nset, fade, curve, mode, looks, follow, fend])
     h("td", {}, nameIn),
     h("td", { title: kind === "keyframe" ? "keyframe: baseline + looks + its own targets" : "delta: the cue before + looks + its own targets" }, kind),
     h("td", {}, ...lookChips),
-    h("td", { title: "its own targets (the differences it stores)" }, String(nset)),
+    h("td", { title: "its own targets (the differences it stores)" }, String(nset),
+      audio ? h("span.chip.warn", { style: "margin-left:4px", title: "this cue changes the sound path (mixer routing / gains, HDMI audio on/off, output source):\n" +
+        audio.split(" ").join("\n") + "\n\nOwn → ✕ removes a target" }, "🔊") : null),
     h("td", {}, fadeIn, curveSel, modeSel),
     h("td", {}, folIn),
     h("td", {},
       h("button.primary", { title: `/cue/go <scene> ${fmt(num)} [override]`, onclick: () => { send("/cue/go", sc(), n, ...overrides()); later(status); } }, "Go"),
       h("button", { title: `record the state now into this cue (its own targets only; looks stay)\n/cue/record <scene> ${fmt(num)} ${kind}`,
         onclick: () => { if (confirm(`Re-record cue ${fmt(num)} (${kind}) from the state now?`)) { send("/cue/record", sc(), n, kind); later(loadCues); } } }, "Rec"),
-      h("button", { title: "its own targets / the resolved state", onclick: () => inspect("/cue/get", `cue ${fmt(num)}: own targets`, "/cue/target", "/cue/end", sc(), n) }, "Own"),
+      h("button", { title: "its own targets / the resolved state", onclick: () => inspectList("/cue/get", `cue ${fmt(num)}: own targets (✕ = remove)`, "/cue/target", "/cue/end", { scene: sc(), num: n }, sc(), n) }, "Own"),
       h("button", { title: "the whole state this cue resolves to", onclick: () => inspect("/cue/resolve", `cue ${fmt(num)}: resolved`, "/cue/target", "/cue/end", sc(), n) }, "All"),
       h("button.danger", { title: `/cue/delete <scene> ${fmt(num)}`, onclick: () => { if (confirm(`Delete cue ${fmt(num)}?`)) { send("/cue/delete", sc(), n); later(loadCues); } } }, "✕")));
 }
@@ -108,11 +110,28 @@ async function loadLooks() {
 }
 
 // a target list in the inspector: one OSC line each (what you could send yourself)
+// own: { scene, num } = the cue's own targets, editable (✕ = /cue/drop)
 async function inspect(path, title, item, end, ...args) {
+  return inspectList(path, title, item, end, null, ...args);
+}
+async function inspectList(path, title, item, end, own, ...args) {
   const list = await net.collect(net.message(path, ...args), item, end, 3000);
+  const line = ([, addr, ...v]) => [addr, ...v.map((x) => (typeof x === "string" ? JSON.stringify(x) :
+    Number.isInteger(x) ? String(x) : fmt(x)))].join(" ");
   inspTitle.textContent = `${title} - ${list.length} targets`;
-  inspPre.textContent = list.map(([, addr, ...v]) => [addr, ...v.map((x) => (typeof x === "string" ? JSON.stringify(x) :
-    Number.isInteger(x) ? String(x) : fmt(x)))].join(" ")).join("\n");
+  if (!own) { inspPre.textContent = list.map(line).join("\n"); return; }
+  const again = () => later(() => inspectList(path, title, item, end, own, ...args));
+  const drop = (pat) => { send("/cue/drop", own.scene, own.num, pat); again(); later(loadCues); };
+  const pat = h("input", { type: "text", placeholder: "/lua/2/*", style: "width:12em",
+    title: "an address, or a prefix + * : every own target that starts with it\n/cue/drop <scene> <num> <pattern>" });
+  inspPre.replaceChildren(
+    h("div", { class: "insp-tools" }, "remove: ", pat,
+      h("button.danger", { title: "/cue/drop <scene> <num> <pattern> (Save the show to keep it)",
+        onclick: () => { const v = pat.value.trim(); if (v.startsWith("/") && confirm(`Remove ${v} from cue ${fmt(own.num)}?`)) drop(v); } }, "Remove"),
+      h("span.hint", {}, " then Save the show")),
+    ...list.map((t) => h("div", { class: "insp-row" },
+      h("button.insp-x", { title: `remove this target from cue ${fmt(own.num)}\n/cue/drop <scene> ${fmt(own.num)} ${t[1]}`,
+        onclick: () => drop(t[1]) }, "✕"), " ", line(t))));
 }
 
 function status() {

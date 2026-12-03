@@ -351,6 +351,34 @@ int st_list_put(st_list *l, const char *key, const uint8_t *msg, size_t len)
 	return 0;
 }
 
+/* remove the targets whose key is pat, or starts with the prefix of a
+ * pattern "<prefix>*" (2026-12-02: /cue/drop); the order stays; -> count */
+int st_list_drop(st_list *l, const char *pat)
+{
+	size_t pl = strlen(pat);
+	int pre = pl > 1 && pat[pl - 1] == '*', w = 0, gone;
+
+	if (pre)
+		pl--;
+	for (int i = 0; i < l->n; i++) {
+		if (pre ? !strncmp(l->t[i].key, pat, pl) : !strcmp(l->t[i].key, pat)) {
+			free(l->t[i].key);
+			free(l->t[i].msg);
+			continue;
+		}
+		l->t[w++] = l->t[i];
+	}
+	gone = l->n - w;
+	l->n = w;
+	if (gone && l->hcap) {			/* rebuild the index */
+		for (int i = 0; i < l->hcap; i++)
+			l->hix[i] = -1;
+		for (int i = 0; i < l->n; i++)
+			hix_insert(l, i);
+	}
+	return gone;
+}
+
 int st_list_put_msg(st_list *l, const char *key, const dz_msg *m)
 {
 	static uint8_t buf[DZ_OSC_MAX_PKT];

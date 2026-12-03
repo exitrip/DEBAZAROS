@@ -40,7 +40,7 @@ $(OUT)/hdmi2.elf: $(OBJS)
 -include $(OBJS:.o=.d)
 
 install: all
-	$(SSH) $(SSH_HOST) 'mkdir -p /tmp/dz-install $(DEST)'
+	$(SSH) $(SSH_HOST) '{ command -v dzroot.sh > /dev/null && sudo -n dzroot.sh rw > /dev/null; } || true; mkdir -p /tmp/dz-install $(DEST)'	# read-only root: rw until the next boot
 	$(SCP) $(OUT)/hdmi2.elf $(TARGET):/tmp/dz-install/
 	$(SSH) $(SSH_HOST) 'mv -f /tmp/dz-install/hdmi2.elf $(DEST)/ && rmdir /tmp/dz-install'
 

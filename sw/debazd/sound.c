@@ -160,6 +160,19 @@ static void read_source(int out)
 	snprintf(source[out], sizeof(source[out]), "%s", src);
 }
 
+/* the cache against the on/off register (2026-12-02): a cue writes
+ * /audio/tx<n>/enable directly, and the Audio tab showed "linux" for an output
+ * that was off. Cheap: the amixer read (a fork) only when it must change. */
+static void sync_source(int out)
+{
+	int on = out < 2 ? fval(out == 0 ? "/audio/tx0/enable" : "/audio/tx/enable") : fval("/i2s/on");
+
+	if (source[out][0] == '?' || (on && !strcmp(source[out], "off")))
+		read_source(out);
+	else if (!on && strcmp(source[out], "off"))
+		snprintf(source[out], sizeof(source[out]), "off");
+}
+
 static int set_source(int out, const char *src)
 {
 	const char *tx = out == 0 ? "/audio/tx0" : "/audio/tx";
@@ -327,6 +340,7 @@ void sound_state(state_cb cb, void *ctx)
 
 	for (int k = 0; k < OUTS; k++) {
 		if (strcmp(source[k], "?")) {
+			sync_source(k);		/* a cue may have written the registers */
 			snprintf(p, sizeof(p), "/audio/out/%d/source", k);
 			st_emit(cb, ctx, NULL, p, "s", source[k]);
 		}
@@ -391,8 +405,7 @@ int sound_dispatch(const dz_msg *m)
 	if (!strcmp(m->path, "/audio/status")) {
 		sound_tick();
 		for (int k = 0; k < OUTS; k++)
-			if (source[k][0] == '?')
-				read_source(k);
+			sync_source(k);
 		for (int k = 0; k < OUTS; k++)
 			dzd_reply("/audio/out", "isis", k, play[k].pid ? play[k].file : "",
 				  play[k].loop, source[k]);
@@ -427,8 +440,8 @@ int sound_dispatch(const dz_msg *m)
 		n = m->path[11] - '0';
 		if (!out_ok(n))
 			return 1;
-		if (m->n < 1 && source[n][0] == '?')
-			read_source(n);
+		if (m->n < 1)
+			sync_source(n);
 		if (m->n >= 1) {
 			if (a[0].type != 's' || set_source(n, a[0].s) < 0) {
 				dzd_reply("/error", "ss", n < 2 ? "source: auto|linux|input|i2s|tone|off"

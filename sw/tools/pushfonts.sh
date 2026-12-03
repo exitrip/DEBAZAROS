@@ -135,7 +135,7 @@ fi
 opt=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5)
 ssh_() { sshpass -p '' ssh "${opt[@]}" "$board" "$@"; }
 echo "pushfonts: $(du -sh "$stage" | cut -f1) to $board:/usr/share/fonts/debaz"
-ssh_ 'rm -rf /tmp/dz-fonts && mkdir -p /tmp/dz-fonts'
+ssh_ '{ command -v dzroot.sh > /dev/null && sudo -n dzroot.sh rw > /dev/null; } || true; rm -rf /tmp/dz-fonts && mkdir -p /tmp/dz-fonts'	# read-only root: rw until the next boot
 tar -C "$stage" -cf - . | ssh_ 'tar -C /tmp/dz-fonts -xf - &&
 	sudo mkdir -p /usr/share/fonts/debaz &&
 	sudo cp -r /tmp/dz-fonts/. /usr/share/fonts/debaz/ && rm -rf /tmp/dz-fonts &&

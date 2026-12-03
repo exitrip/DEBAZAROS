@@ -70,7 +70,24 @@ started by hand over ssh (setsid too: debazd restart, dzstart.sh,
 plreload.sh, dzweb) was stopped at the logout. Fix: /etc/systemd/logind.conf.d/
 debaz.conf KillUserProcesses=no (sw/tools/image/debaz-logind.conf, recipe
 debaz-sw; set by hand on .236 - cards burnt from the Nov 5 image lack it).
-NEWEST image (Nov 23, 13:00): `debazaros-20261123-sigils.wic.xz` (sha256
+NEWEST image (Dec 2): `debazaros-20261202-ro.wic.xz` (sha256
+294e1868888af813…, build machine ~/dz-sandbox/build-20261202.sh, laptop
+build/images/) = the Nov 30 -ro image + /boot READ-ONLY too (debaz-firstboot
+step 4 sets ro on / and /boot; dzroot.sh acts on both; debaz-mac.sh -w
+remounts / and /boot for its writes), firstboot unit After=data.mount
+media-debaz.mount, debazd LFO literal-address fast path (10k msg/s), make
+install remounts first; checked in rootfs.ext4, NOT yet booted from a card
+(the same changes run on .27 = debaz-14ba89 by hand, tested there).
+Before: Nov 30 `debazaros-20261130-ro.wic.xz` (sha256
+e36edf754e9530c9…, build machine ~/dz-sandbox/build-20261130.sh, laptop
+build/images/) = commit 07fa2a50 + the working tree of Nov 30 (uncommitted):
+READ-ONLY ROOT from the second boot (debaz-firstboot step 4: fstab `ro` on / (and
+/boot since Dec 2, NOT in this image: next image; .27 has it by hand)
+when /data is mounted, machine-id + ssh host keys first; sw/tools/dzroot.sh
+status|rw|ro|boot-rw|boot-ro; make install / pkgpush / pushfonts remount rw;
+sw/README.md "Read-only root") + DDS register info; checked in rootfs.ext4,
+NOT yet booted from a card. The build machine's clone is at 07fa2a50 (bundle
+ff-merge, Nov 30). Before: Nov 23, 13:00 `debazaros-20261123-sigils.wic.xz` (sha256
 2ab16bdd3483de21…, build machine ~/dz-sandbox/build-20261123b.sh) = the
 -lfo image below + recipe debaz-sigils (73 sprites in /usr/share/debaz/img)
 + example show passthrough (/usr/share/debaz/shows) + debaz-firstboot

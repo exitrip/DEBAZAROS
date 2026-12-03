@@ -3328,9 +3328,14 @@ int dz_draw_dispatch(const dz_msg *m, int verbose)
 				float fps = n >= 2 ? (a[1].type == 'f' ? a[1].f : a[1].type == 'i' ? (float)a[1].i : 0.0f) : 0.0f;
 				int au = n >= 3 ? (a[2].type == 'f' ? (int)a[2].f : a[2].type == 'i' ? a[2].i : 0) : 0;
 
-				if (!a[0].s[0])
-					dz_draw_movie_stop(i);
-				else if (!(dz_draw_movie_running(i) && !strcmp(surf[i].mname, a[0].s) &&
+				if (!a[0].s[0]) {
+					/* only a movie that plays (2026-12-02): a stop of
+					 * nothing claimed the slot and killed the Lua
+					 * script running there (a cue's "no movie" target,
+					 * recorded because the old audio flag differed) */
+					if (dz_draw_movie_running(i) || surf[i].aplayer > 0)
+						dz_draw_movie_stop(i);
+				} else if (!(dz_draw_movie_running(i) && !strcmp(surf[i].mname, a[0].s) &&
 					   surf[i].mfps == fps && surf[i].maudio == (au & 7)) &&
 					 dz_draw_movie_play_av(i, a[0].s, fps, au & 7))
 					fails++;

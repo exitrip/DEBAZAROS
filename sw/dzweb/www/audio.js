@@ -2,6 +2,7 @@
 // (debazd sound.c + the ALSA card DEBAZ). Files: the Media tab's "Audio" list.
 import * as net from "./net.js";
 import { h, card, row, toast } from "./ui.js";
+import * as mixer from "./mixer.js";
 
 const OUTS = [
   { name: "HDMI 0", sources: ["auto", "linux", "input", "i2s", "tone", "off"] },
@@ -16,6 +17,7 @@ const SOURCE_HELP = {
   tone: "the test tone",
   off: "no audio",
 };
+let synth, ticks = 0;
 let timer, files = [], outEls = [], fileSel, outSel, loopBox, recName, recSecs, recState, meters;
 
 function setSource(n, src) {
@@ -30,6 +32,8 @@ async function loadFiles() {
 }
 
 function poll() {
+  if (ticks++ % 4 === 0) net.msg("/synth");
+  mixer.poll();
   net.msg("/audio/status");
   net.msg("/audio/rx/peak/l");
   net.msg("/audio/rx/peak/r");
@@ -50,6 +54,34 @@ function outCard(n) {
                           : "I2S needs the user I/O pins set to bclk/lrclk/dout (Effects → /io)."));
 }
 
+// the MIDI synth (dzaudio, debazd /synth): off at boot, Lua midi starts it
+function synthCard() {
+  const chip = h("span.chip", { title: "/synth: running | starting | stopped" }, "–");
+  const outs = h("select", { title: "/synth/start <outs>: the DEBAZ outputs it plays on (it owns them; movie audio goes through it)" },
+    h("option", { value: "0,1" }, "HDMI 0 + HDMI 1"),
+    h("option", { value: "0" }, "HDMI 0"),
+    h("option", { value: "1" }, "HDMI 1"));
+  const start = h("button.primary", { title: "/synth/start <outs>", onclick: () => { net.msg("/synth/start", outs.value); setTimeout(() => net.msg("/synth"), 1500); } }, "Start");
+  const stop = h("button", { title: "/synth/stop: frees ~7 % of a core and ~18 MB RAM", onclick: () => { net.msg("/synth/stop"); setTimeout(() => net.msg("/synth"), 800); } }, "Stop");
+  synth = { chip, start, stop };
+  return card(["MIDI synth", chip],
+    row("outputs", outs),
+    row(null, start, stop),
+    h("p.hint", {}, "General MIDI (fluidsynth in dzaudio). Off at boot; a Lua script's first midi.* call starts it. " +
+      "Idle it uses ~7 % of a core and ~18 MB RAM: stop it when no script plays MIDI. " +
+      "Routing: /mix/... (sw/README.md \"dzaudio\")."));
+}
+
+let lastSynth = "";
+function synthState(st) {
+  if (!synth) return;
+  if (st !== lastSynth) { lastSynth = st; mixer.refresh(st === "running" ? 300 : 0); }
+  synth.chip.textContent = st;
+  synth.chip.className = "chip " + (st === "running" ? "ok" : st === "starting" ? "warn" : "off");
+  synth.start.disabled = st !== "stopped";
+  synth.stop.disabled = st === "stopped";
+}
+
 function meter() {
   const bar = h("i");
   return { el: h("div.meter", {}, bar), bar };
@@ -65,8 +97,10 @@ export function init(root) {
   recState = h("span.hint", {}, "");
   meters = { l: meter(), r: meter(), state: h("span.hint", {}, "") };
 
+  const mix = h("div", { style: "grid-column:1/-1" });
+  mixer.init(mix);
   root.append(h("div.grid", {},
-    outCard(0), outCard(1), outCard(2),
+    synthCard(), mix, outCard(0), outCard(1), outCard(2),
     card("Play a file",
       row("file", fileSel, h("button", { title: "/files audio", onclick: loadFiles }, "↻")),
       row("output", outSel, h("label", {}, loopBox, " loop")),
@@ -94,6 +128,7 @@ export function init(root) {
     outEls[n].now.textContent = file ? file + (loop ? " (loop)" : "") : "—";
     if (src && document.activeElement !== outEls[n].sel) outEls[n].sel.value = src;
   });
+  net.on("/synth", (m) => { if (m.path === "/synth") synthState(m.args[0]); });
   net.on("/audio/rec", (m) => {
     if (m.path !== "/audio/rec") return;
     const [file, secs] = m.args;
@@ -114,6 +149,7 @@ export function init(root) {
 
 export function connected() {
   loadFiles();
+  net.msg("/synth");
 }
 
 export function show() {

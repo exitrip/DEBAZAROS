@@ -95,6 +95,8 @@ static void build(void)
 	sound_status_lines();
 	if (dz_ain_ready(0))
 		sline("dzaudio: running (movie audio and /audio/play go into it)");
+	else
+		sline("dzaudio: off (/synth/start or Lua midi starts it)");
 }
 
 void status_tick(void)

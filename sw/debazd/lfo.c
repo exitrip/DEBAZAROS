@@ -975,13 +975,40 @@ static int dispatch(const dz_msg *m)
 	}
 	if (strncmp(m->path, "/lfo/", 5))
 		return 0;
+	/* a literal address (no OSC pattern characters) names one LFO and one op:
+	 * parse it, instead of 16 x 28 snprintf + pattern matches per message
+	 * (that capped LFO setters at ~2100 msg/s on the A9, 2026-12-02) */
+	int lit = !strpbrk(m->path, "*?[]{}"), lidx = -1;
+	const char *lop = NULL;
+
+	if (lit) {
+		char *e;
+		long v = strtol(m->path + 5, &e, 10);
+
+		if (e == m->path + 5 || v < 0 || v >= N_LFO || (*e && *e != '/'))
+			return 0;
+		lidx = (int)v;
+		if (!*e) {
+			lop = "";
+		} else {
+			for (int k = 0; ops[k]; k++)
+				if (!strcmp(e + 1, ops[k]))
+					lop = ops[k];
+			if (!lop)
+				return 0;
+		}
+	}
 	for (int i = 0; i < N_LFO; i++) {
 		lfo_t *l = &L[i];
 		char base[16], p[40];
 		const char *op = NULL;
 
+		if (lit && i != lidx)
+			continue;
 		snprintf(base, sizeof(base), "/lfo/%d", i);
-		if (dz_osc_match(m->path, base)) {
+		if (lit) {
+			op = lop;
+		} else if (dz_osc_match(m->path, base)) {
 			op = "";
 		} else {
 			for (int k = 0; ops[k]; k++) {
@@ -1165,7 +1192,10 @@ static int dispatch(const dz_msg *m)
 				dzd_reply("/error", "ss", "target matches no field and is "
 					  "not a /message template", base);
 		}
-		dzd_log("lfo: %s %s\n", base, op);
+		/* only the events: a journal line per numeric setter capped the OSC
+		 * rate at ~1900 msg/s (measured 2026-12-02 on the read-only card) */
+		if (!strcmp(op, "on") || !strcmp(op, "target"))
+			dzd_log("lfo: %s %s\n", base, op);
 	}
 	return hits;
 }

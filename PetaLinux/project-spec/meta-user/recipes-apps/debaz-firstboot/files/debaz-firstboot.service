@@ -1,14 +1,19 @@
 # debaz-firstboot.service (2026-10-28): per-card setup (debaz-firstboot.sh):
 # the data + exFAT media partitions in the free space of a new card, fstab,
-# the media folders /media/debaz/{img,movies,audio}, then the MAC from the
+# the media folders /media/debaz/{img,movies,audio}, / read-only from the
+# next boot (fstab ro, 2026-11-30), then the MAC from the
 # card's CID (debaz-mac.sh --firstboot: one reboot). Every step checks
 # first, so later boots do nothing. Before the network, so the DHCP request
 # after the reboot has the new MAC.
 [Unit]
-Description=DEBAZAROS first boot: media partition, media folders, MAC, hostname
+Description=DEBAZAROS first boot: media partition, media folders, read-only root, MAC, hostname
 DefaultDependencies=no
 RequiresMountsFor=/boot
 After=local-fs.target
+# the fstab mounts of /data and /media/debaz are nofail, so local-fs.target does
+# not wait for them: without this order, later boots raced them ("mount /data
+# failed: already mounted", 2026-12-02). Order only: on a new card they do not exist.
+After=data.mount media-debaz.mount
 Before=network-pre.target systemd-networkd.service networking.service
 Wants=network-pre.target
 

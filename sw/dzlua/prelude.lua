@@ -62,7 +62,9 @@
 --                       carry a time stamp (script time, like time()), the
 --                       kernel sends them then, whatever the frame rate.
 --                       Schedule ahead (e.g. 0.15 s). The first call opens it
---                       and connects "FLUID Synth" (sudo dzsynth.sh start);
+--                       and connects "FLUID Synth"; when the synth is off
+--                       (as at boot) it asks debazd /synth/start and waits
+--                       for it (1-3 s, up to 10);
 --                       midi.open(dest) for another (aconnect -l name or
 --                       "none"; param midi_dest). ch = 0..15 (9 = GM drums)
 --     .note(ch, n, vel, len, [at])   on at `at` (default now), off at at+len
@@ -324,8 +326,17 @@ midi = {}
 local midi_on = false
 function midi.open(dest)
   if midi_on then return true end
-  if C.dzl_midi_open(dest or param.midi_dest or "FLUID Synth") ~= 0 then
-    error("midi: " .. ffi.string(C.dzl_midi_err()), 2)
+  local d = dest or param.midi_dest or "FLUID Synth"
+  if C.dzl_midi_open(d) ~= 0 then
+    -- the synth is off at boot: ask debazd to start it, wait up to 10 s
+    if d == "FLUID Synth" and osc_get("/synth/start") then
+      print("midi: starting the synth (dzaudio)")
+      local t = time()
+      repeat C.poll(nil, 0, 250) until C.dzl_midi_open(d) == 0 or time() - t > 10
+    end
+    if C.dzl_midi_open(d) ~= 0 then
+      error("midi: " .. ffi.string(C.dzl_midi_err()), 2)
+    end
   end
   midi_on = true
   return true

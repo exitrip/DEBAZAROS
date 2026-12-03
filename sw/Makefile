@@ -25,7 +25,7 @@ LIBSRC  := $(wildcard lib/*.c)
 LIBOBJ  := $(LIBSRC:%.c=$(OBJ)/%.o)
 HDRS    := $(wildcard lib/*.h include/*.h debazd/*.h)
 BINS    := $(OUT)/debazd $(OUT)/dzctl $(OUT)/fbfeed $(OUT)/dzmosh $(OUT)/vsync_probe $(OUT)/dzweb $(OUT)/pcmplay $(OUT)/dzbus $(OUT)/dzlua $(OUT)/dzmemtest $(OUT)/dzaudio
-SCRIPTS := tools/dzsynth.sh tools/capstat.sh tools/plreload.sh tools/dzstart.sh tools/dzrun.sh tools/dzsetup.sh tools/keytest.sh tools/ddrprio.sh tools/lrtest.sh tools/evwatch.sh tools/avplay.sh tools/avswitch.sh tools/debaz-mac.sh tools/debaz-firstboot.sh
+SCRIPTS := tools/dzroot.sh tools/dzsynth.sh tools/capstat.sh tools/plreload.sh tools/dzstart.sh tools/dzrun.sh tools/dzsetup.sh tools/keytest.sh tools/ddrprio.sh tools/lrtest.sh tools/evwatch.sh tools/avplay.sh tools/avswitch.sh tools/debaz-mac.sh tools/debaz-firstboot.sh
 # the image: debaz-mac.sh + debaz-firstboot.sh come from recipe debaz-firstboot (/usr/sbin)
 IMG_SCRIPTS := $(filter-out tools/debaz-mac.sh tools/debaz-firstboot.sh,$(SCRIPTS))
 
@@ -87,6 +87,9 @@ $(OUT)/fbfeed: $(OBJ)/fbfeed/fbfeed.o $(OUT)/libdz.a
 
 # Copy, then move: overwriting a running binary in place fails (ETXTBSY).
 install: all
+	# a read-only root (debaz-firstboot, dzroot.sh): read-write until the next boot;
+	# FIRST, before hdmi2 install writes $(DEST) (2026-12-02)
+	$(SSH) $(SSH_HOST) '{ command -v dzroot.sh > /dev/null && sudo -n dzroot.sh rw > /dev/null; } || true'
 	$(MAKE) -C hdmi2 install
 	$(SSH) $(SSH_HOST) 'rm -rf /tmp/dz-install && mkdir -p /tmp/dz-install $(DEST)'
 	$(SCP) $(BINS) $(SCRIPTS) $(TARGET):/tmp/dz-install/

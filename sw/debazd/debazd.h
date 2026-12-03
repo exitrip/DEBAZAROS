@@ -149,6 +149,7 @@ void st_list_free(st_list *l);
 int  st_list_find(const st_list *l, const char *key);	/* index or -1 */
 int  st_list_put(st_list *l, const char *key, const uint8_t *msg, size_t len); /* replace or append */
 int  st_list_put_msg(st_list *l, const char *key, const dz_msg *m);
+int  st_list_drop(st_list *l, const char *pat);	/* key, or "<prefix>*"; -> count removed */
 void st_list_copy(st_list *dst, const st_list *src);
 void st_list_dump(st_list *l);			/* the state now */
 int  st_same(const st_list *a, int i, const st_list *b, int j);	/* equal message bytes */

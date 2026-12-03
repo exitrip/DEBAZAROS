@@ -87,7 +87,7 @@ export const API = [
     ["audio.age", "audio.age", "seconds since debazd wrote the data"],
   ]],
   ["MIDI out (on time)", [
-    ["midi", "midi", "MIDI out through the ALSA sequencer: every event has a time stamp (script time, like time()) and leaves then, whatever the frame rate; schedule ~0.15 s ahead. First use connects \"FLUID Synth\" (sudo dzsynth.sh start). The script's end, an error and Stop send all notes off"],
+    ["midi", "midi", "MIDI out through the ALSA sequencer: every event has a time stamp (script time, like time()) and leaves then, whatever the frame rate; schedule ~0.15 s ahead. First use connects \"FLUID Synth\" and starts the synth (/synth/start) when it is off, as at boot (1-3 s). The script's end, an error and Stop send all notes off"],
     ["midi.note", "midi.note(ch, n, vel, len, [at])", "note on at `at` (default now), off at at + len seconds; ch 0-15 (9 = GM drums)"],
     ["midi.on", "midi.on(ch, n, vel, [at])", "note on alone (send the off yourself)"],
     ["midi.off", "midi.off(ch, n, [at])", "note off"],
